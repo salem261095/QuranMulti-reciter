@@ -19,7 +19,7 @@ data class Surah(
 }
 
 object SurahCatalog {
-    const val BASE_URL = "https://pub-9a06ee8370eb429fb7977daa0c1815d4.r2.dev"
+    const val BASE_URL = "https://mohamed-amer.boorhc.com"
 
     // Exact 114 surah names in order (1 to 114)
     private val SURAH_NAMES = listOf(

@@ -27,7 +27,7 @@ class SurahCatalogAndStorageTest {
         assertEquals("الفاتحة", surahs.first().name)
         assertEquals("001.opus", surahs.first().fileName)
         assertEquals(
-            "https://pub-9a06ee8370eb429fb7977daa0c1815d4.r2.dev/001.opus",
+            "https://mohamed-amer.boorhc.com/001.opus",
             surahs.first().remoteUrl
         )
         assertEquals(58, surahs[57].number)
@@ -89,7 +89,7 @@ class SurahCatalogAndStorageTest {
         assertFalse(ReciterCatalog.NUFAIS.isComingSoon)
         assertFalse(ReciterCatalog.NUFAIS.hasBundledAudio)
         assertEquals(
-            "https://pub-ad015657eefa4810bde5550bd226b7eb.r2.dev/003.opus",
+            "https://ahmed-nafis.boorhc.com/003.opus",
             surah3.remoteUrl(ReciterCatalog.NUFAIS)
         )
         assertFalse(ReciterCatalog.AMER.isComingSoon)

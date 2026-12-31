@@ -14,7 +14,6 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -69,6 +68,7 @@ class QuranPlaybackService : MediaSessionService() {
     private var positionSaveJob: Job? = null
     private var policyJob: Job? = null
     private var transitionCheckJob: Job? = null
+    private var initialRestoreJob: Job? = null
     private var activeReciter: Reciter = ReciterCatalog.DEFAULT
     private var userInteracted: Boolean = false
 
@@ -89,10 +89,7 @@ class QuranPlaybackService : MediaSessionService() {
         val networkMonitor = appContainer.networkMonitor
         val prefsRepo = appContainer.preferencesRepository
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-            .setAllowCrossProtocolRedirects(true)
+        val httpFactory = OkHttpDataSourceFactory(appContainer.okHttpClient)
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
         val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
             val segments = dataSpec.uri.pathSegments
@@ -132,7 +129,7 @@ class QuranPlaybackService : MediaSessionService() {
 
         player.setMediaItems(buildPlaylistItems(activeReciter), 0, 0L)
 
-        serviceScope.launch {
+        initialRestoreJob = serviceScope.launch {
             val (loadedReciter, savedState) = withContext(Dispatchers.IO) {
                 storageManager.ensureMigrated()
                 val reciterId = runCatching { prefsRepo.getSelectedReciterId() }
@@ -156,6 +153,7 @@ class QuranPlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     userInteracted = true
+                    initialRestoreJob?.cancel()
                     startPositionSaver()
                 } else {
                     stopPositionSaver()
@@ -170,6 +168,7 @@ class QuranPlaybackService : MediaSessionService() {
             ) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                     userInteracted = true
+                    initialRestoreJob?.cancel()
                 }
             }
 
@@ -202,6 +201,7 @@ class QuranPlaybackService : MediaSessionService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady) {
                     userInteracted = true
+                    initialRestoreJob?.cancel()
                 }
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     val nextIndex = findNextPlaylistIndex()
@@ -346,6 +346,7 @@ class QuranPlaybackService : MediaSessionService() {
 
     private fun switchReciterInternal(newReciter: Reciter) {
         userInteracted = true
+        initialRestoreJob?.cancel()
         if (newReciter.id == activeReciter.id) {
             player.playWhenReady = false
             player.pause()

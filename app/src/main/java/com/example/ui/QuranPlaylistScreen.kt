@@ -82,6 +82,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.player.PlayerUiState
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.example.R
 import com.example.data.Reciter
 import com.example.data.ReciterCatalog
@@ -107,7 +111,12 @@ fun QuranPlaylistScreen(
     val selectedReciter by viewModel.selectedReciter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val onlyLocalFilter by viewModel.onlyLocalFilter.collectAsStateWithLifecycle()
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val activeSurahNumber by remember(viewModel) {
+        viewModel.playerState.map { it.currentSurahNumber }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 1)
+    val isPlaying by remember(viewModel) {
+        viewModel.playerState.map { it.isPlaying }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     val batchState by viewModel.batchDownloadState.collectAsStateWithLifecycle()
     val localCount by viewModel.localAvailableCount.collectAsStateWithLifecycle()
     val remainingCount by viewModel.remainingToDownloadCount.collectAsStateWithLifecycle()
@@ -120,6 +129,7 @@ fun QuranPlaylistScreen(
 
     LaunchedEffect(Unit) {
         viewModel.uiMessages.collect { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
         }
     }
@@ -136,12 +146,12 @@ fun QuranPlaylistScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            MiniPlayerBar(
-                playerState = playerState,
+            MiniPlayerHost(
+                playerStateFlow = viewModel.playerState,
                 onExpandClick = { isPlayerExpanded = true },
                 onTogglePlayPause = {
-                    onRequestNotificationPermissionIfNeeded()
                     viewModel.togglePlayPause()
+                    onRequestNotificationPermissionIfNeeded()
                 },
                 onNextClick = { viewModel.seekToNext() },
                 onPreviousClick = { viewModel.seekToPrevious() },
@@ -261,14 +271,11 @@ fun QuranPlaylistScreen(
                 )
 
                 // "آخر استماع" Card with cream-to-gold gradient, surah name, saved position, play button, and mosque silhouette
-                val lastSurah = SurahCatalog.getSurah(playerState.currentSurahNumber)
-                LastListenedCard(
-                    surahName = lastSurah.name,
-                    positionMs = playerState.positionMs,
-                    isPlaying = playerState.isPlaying,
+                LastListenedHost(
+                    playerStateFlow = viewModel.playerState,
                     onPlayClick = {
-                        onRequestNotificationPermissionIfNeeded()
                         viewModel.togglePlayPause()
+                        onRequestNotificationPermissionIfNeeded()
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -430,15 +437,15 @@ fun QuranPlaylistScreen(
                             items = surahItems,
                             key = { it.surah.number }
                         ) { item ->
-                            val isCurrent = playerState.currentSurahNumber == item.surah.number
+                            val isCurrent = activeSurahNumber == item.surah.number
                             SurahRow(
                                 item = item,
                                 isCurrentSurah = isCurrent,
-                                isPlaying = isCurrent && playerState.isPlaying,
+                                isPlaying = isCurrent && isPlaying,
                                 downloadsEnabled = !selectedReciter.isComingSoon,
                                 onPlayClick = {
-                                    onRequestNotificationPermissionIfNeeded()
                                     viewModel.onSurahClick(item.surah.number)
+                                    onRequestNotificationPermissionIfNeeded()
                                 },
                                 onDownloadClick = {
                                     onRequestNotificationPermissionIfNeeded()
@@ -463,17 +470,13 @@ fun QuranPlaylistScreen(
     }
 
     if (isPlayerExpanded) {
-        val currentItem = surahItems.find { it.surah.number == playerState.currentSurahNumber }
-        val isLocal = currentItem?.downloadState.let {
-            it is SurahDownloadState.Bundled || it is SurahDownloadState.Downloaded
-        }
-        FullPlayerBottomSheet(
-            playerState = playerState,
-            isCurrentSurahLocal = isLocal,
+        FullPlayerHost(
+            playerStateFlow = viewModel.playerState,
+            surahItems = surahItems,
             onDismiss = { isPlayerExpanded = false },
             onTogglePlayPause = {
-                onRequestNotificationPermissionIfNeeded()
                 viewModel.togglePlayPause()
+                onRequestNotificationPermissionIfNeeded()
             },
             onNextClick = { viewModel.seekToNext() },
             onPreviousClick = { viewModel.seekToPrevious() },
@@ -561,6 +564,83 @@ fun QuranPlaylistScreen(
             }
         )
     }
+}
+
+@Composable
+private fun MiniPlayerHost(
+    playerStateFlow: StateFlow<PlayerUiState>,
+    onExpandClick: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNextClick: () -> Unit,
+    onPreviousClick: () -> Unit,
+    onBack10sClick: () -> Unit,
+    onForward10sClick: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onCycleRepeatMode: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onDevLinkClick: () -> Unit
+) {
+    val playerState by playerStateFlow.collectAsStateWithLifecycle()
+    MiniPlayerBar(
+        playerState = playerState,
+        onExpandClick = onExpandClick,
+        onTogglePlayPause = onTogglePlayPause,
+        onNextClick = onNextClick,
+        onPreviousClick = onPreviousClick,
+        onBack10sClick = onBack10sClick,
+        onForward10sClick = onForward10sClick,
+        onSeekTo = onSeekTo,
+        onCycleRepeatMode = onCycleRepeatMode,
+        onCycleSpeed = onCycleSpeed,
+        onDevLinkClick = onDevLinkClick
+    )
+}
+
+@Composable
+private fun FullPlayerHost(
+    playerStateFlow: StateFlow<PlayerUiState>,
+    surahItems: List<SurahListItemUi>,
+    onDismiss: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNextClick: () -> Unit,
+    onPreviousClick: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSpeedSelected: (Float) -> Unit,
+    onCycleRepeatMode: () -> Unit
+) {
+    val playerState by playerStateFlow.collectAsStateWithLifecycle()
+    val currentItem = surahItems.find { it.surah.number == playerState.currentSurahNumber }
+    val isLocal = currentItem?.downloadState.let {
+        it is SurahDownloadState.Bundled || it is SurahDownloadState.Downloaded
+    }
+    FullPlayerBottomSheet(
+        playerState = playerState,
+        isCurrentSurahLocal = isLocal,
+        onDismiss = onDismiss,
+        onTogglePlayPause = onTogglePlayPause,
+        onNextClick = onNextClick,
+        onPreviousClick = onPreviousClick,
+        onSeekTo = onSeekTo,
+        onSpeedSelected = onSpeedSelected,
+        onCycleRepeatMode = onCycleRepeatMode
+    )
+}
+
+@Composable
+private fun LastListenedHost(
+    playerStateFlow: StateFlow<PlayerUiState>,
+    onPlayClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val playerState by playerStateFlow.collectAsStateWithLifecycle()
+    val lastSurah = SurahCatalog.getSurah(playerState.currentSurahNumber)
+    LastListenedCard(
+        surahName = lastSurah.name,
+        positionMs = playerState.positionMs,
+        isPlaying = playerState.isPlaying,
+        onPlayClick = onPlayClick,
+        modifier = modifier
+    )
 }
 
 @Composable

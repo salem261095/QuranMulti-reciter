@@ -211,6 +211,10 @@ private fun EightPointStarNumber(
 
 @Composable
 private fun SmallEqualizerBars(isPlaying: Boolean) {
+    if (!isPlaying) {
+        EqualizerBarsCanvas(heights = listOf(0.45f, 0.7f, 0.45f))
+        return
+    }
     val transition = rememberInfiniteTransition(label = "eq_bars")
     val bar1 by transition.animateFloat(
         initialValue = 0.28f,
@@ -239,8 +243,11 @@ private fun SmallEqualizerBars(isPlaying: Boolean) {
         ),
         label = "bar3"
     )
+    EqualizerBarsCanvas(heights = listOf(bar1, bar2, bar3))
+}
 
-    val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.45f, 0.7f, 0.45f)
+@Composable
+private fun EqualizerBarsCanvas(heights: List<Float>) {
     val barColor = MaterialTheme.colorScheme.primary
 
     Canvas(modifier = Modifier.size(width = 12.dp, height = 12.dp)) {

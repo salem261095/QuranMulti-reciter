@@ -26,6 +26,7 @@ import com.example.ui.theme.WarmBackground
 class MainActivity : ComponentActivity() {
 
     private val viewModel: QuranPlaylistViewModel by viewModels()
+    private var awaitingNotificationPermission: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
             var askedNotificationPermission by remember { mutableStateOf(false) }
             val notificationLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission(),
-                onResult = { /* Playback and downloads proceed gracefully regardless */ }
+                onResult = { awaitingNotificationPermission = false }
             )
 
             val requestNotificationsIfNeeded = {
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
                     ) == PackageManager.PERMISSION_GRANTED
                     if (!granted) {
                         askedNotificationPermission = true
+                        awaitingNotificationPermission = true
                         notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
@@ -72,11 +74,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        awaitingNotificationPermission = false
         viewModel.onStart()
     }
 
     override fun onStop() {
-        viewModel.onStop()
+        if (!awaitingNotificationPermission) {
+            viewModel.onStop()
+        }
         super.onStop()
     }
 }

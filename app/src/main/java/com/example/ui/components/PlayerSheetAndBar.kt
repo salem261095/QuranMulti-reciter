@@ -274,7 +274,7 @@ fun MiniPlayerBar(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(22.dp)
+                            .height(30.dp)
                             .testTag("mini_seek_slider")
                     )
 

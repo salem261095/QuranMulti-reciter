@@ -233,26 +233,36 @@ class QuranPlaylistViewModel(application: Application) : AndroidViewModel(applic
     fun downloadSurah(surahNumber: Int) {
         val reciter = selectedReciter.value
         if (reciter.isComingSoon) return
-        if (!container.networkMonitor.isOnlineNow()) {
-            _uiMessages.tryEmit(
-                getApplication<Application>().getString(R.string.error_no_internet_playback)
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!container.networkMonitor.isOnlineNow()) {
+                _uiMessages.tryEmit(
+                    getApplication<Application>().getString(R.string.error_no_internet_playback)
+                )
+            }
+            coordinator.enqueueSurahDownload(reciter, surahNumber)
         }
-        coordinator.enqueueSurahDownload(reciter, surahNumber)
     }
 
     fun cancelSurahDownload(surahNumber: Int) {
-        coordinator.cancelSurahDownload(selectedReciter.value, surahNumber)
+        val reciter = selectedReciter.value
+        viewModelScope.launch(Dispatchers.IO) {
+            coordinator.cancelSurahDownload(reciter, surahNumber)
+        }
     }
 
     fun retrySurahDownload(surahNumber: Int) {
         val reciter = selectedReciter.value
         if (reciter.isComingSoon) return
-        coordinator.retrySurahDownload(reciter, surahNumber)
+        viewModelScope.launch(Dispatchers.IO) {
+            coordinator.retrySurahDownload(reciter, surahNumber)
+        }
     }
 
     fun deleteDownloadedSurah(surahNumber: Int) {
-        coordinator.deleteDownloadedSurah(selectedReciter.value, surahNumber)
+        val reciter = selectedReciter.value
+        viewModelScope.launch(Dispatchers.IO) {
+            coordinator.deleteDownloadedSurah(reciter, surahNumber)
+        }
     }
 
     fun startDownloadAll() {
@@ -275,6 +285,9 @@ class QuranPlaylistViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun cancelAllDownloads() {
-        coordinator.cancelAllDownloads(selectedReciter.value)
+        val reciter = selectedReciter.value
+        viewModelScope.launch(Dispatchers.IO) {
+            coordinator.cancelAllDownloads(reciter)
+        }
     }
 }

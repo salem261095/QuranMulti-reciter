@@ -11,7 +11,10 @@ enum class LocalAudioSource {
     NONE
 }
 
-class AudioStorageManager(private val context: Context) {
+class AudioStorageManager(
+    private val context: Context,
+    migrateSynchronously: Boolean = true
+) {
 
     private val rootAudioDir: File by lazy {
         File(context.filesDir, "audio").apply {
@@ -22,6 +25,12 @@ class AudioStorageManager(private val context: Context) {
     @Volatile
     private var migrated = false
     private val migrationLock = Any()
+
+    init {
+        if (migrateSynchronously) {
+            ensureMigrated()
+        }
+    }
 
     fun ensureMigrated() {
         if (migrated) return
@@ -54,6 +63,11 @@ class AudioStorageManager(private val context: Context) {
         }
     }
 
+    fun warmUp() {
+        ensureMigrated()
+        bundledFileSet
+    }
+
     private fun getReciterAudioDir(reciter: Reciter): File {
         ensureMigrated()
         return File(rootAudioDir, reciter.id).apply {
@@ -69,10 +83,7 @@ class AudioStorageManager(private val context: Context) {
 
     fun isBundledAvailable(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): Boolean {
         if (!reciter.hasBundledAudio) return false
-        if (!bundledFileSet.contains(surah.fileName)) return false
-        return runCatching {
-            context.assets.open(surah.assetPath).use { true }
-        }.getOrDefault(false)
+        return bundledFileSet.contains(surah.fileName)
     }
 
     fun getDownloadedFile(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): File {

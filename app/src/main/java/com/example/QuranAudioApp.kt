@@ -8,6 +8,10 @@ import com.example.download.DownloadRegistry
 import com.example.download.SurahDownloadCoordinator
 import com.example.download.SurahDownloadHelper
 import com.example.player.PlaybackControllerClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -19,7 +23,7 @@ class AppContainer(application: Application) {
             .build()
     }
 
-    val storageManager = AudioStorageManager(application)
+    val storageManager = AudioStorageManager(application, migrateSynchronously = false)
     val networkMonitor = NetworkMonitor(application)
     val preferencesRepository = PlaybackPreferencesRepository(application)
     val downloadRegistry = DownloadRegistry()
@@ -31,6 +35,12 @@ class AppContainer(application: Application) {
         networkMonitor = networkMonitor,
         preferencesRepository = preferencesRepository
     )
+
+    fun warmUpAsync() {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            storageManager.warmUp()
+        }
+    }
 }
 
 class QuranAudioApp : Application() {
@@ -39,6 +49,6 @@ class QuranAudioApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        container = AppContainer(this).also { it.warmUpAsync() }
     }
 }

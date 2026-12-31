@@ -2,24 +2,24 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val WarmBackground = Color(0xFFFBF7F0)
+val WarmBackground = Color(0xFFFAF8F4)
 val PureWhiteSurface = Color(0xFFFFFFFF)
-val CreamSurface = Color(0xFFFFFDF9)
-val SoftCreamGold = Color(0xFFF7E7CA)
-val PlayingRowGold = Color(0xFFFDF5E6)
+val CreamSurface = Color(0xFFFAF8F4)
+val SoftSelection = Color(0xFFE8EDF5)
+val PlayingRowNavy = Color(0xFFE8EDF5)
 
-val PrimaryBrown = Color(0xFF7A4E2D)
-val BrownContainer = Color(0xFFF3E7DA)
-val OnBrownContainer = Color(0xFF4E3019)
+val PrimaryNavy = Color(0xFF14284B)
+val NavyContainer = Color(0xFFE8EDF5)
+val OnNavyContainer = Color(0xFF14284B)
 
-val AccentGold = Color(0xFFD9A55B)
-val GoldContainer = Color(0xFFFBF0DA)
-val OnGoldContainer = Color(0xFF5D4214)
+val AccentGold = Color(0xFFC9A45C)
+val GoldContainer = Color(0xFFF6EFE0)
+val OnGoldContainer = Color(0xFF172033)
 
-val TextPrimary = Color(0xFF2B211B)
-val TextSecondary = Color(0xFF7D6E63)
-val DividerSubtle = Color(0xFFEDE4D8)
-val CardBorderSubtle = Color(0xFFE9DEC9)
+val TextPrimary = Color(0xFF172033)
+val TextSecondary = Color(0xFF525D73)
+val DividerSubtle = Color(0xFFE2E6EE)
+val CardBorderSubtle = Color(0xFFD6DCE8)
 
 val ErrorCrimson = Color(0xFFB3261E)
 val ErrorSoftContainer = Color(0xFFFDECEC)

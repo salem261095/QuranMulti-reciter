@@ -30,52 +30,66 @@ data class BatchDownloadState(
 )
 
 class DownloadRegistry {
-    private val _activeStatuses = MutableStateFlow<Map<Int, ActiveDownloadStatus>>(emptyMap())
-    val activeStatuses: StateFlow<Map<Int, ActiveDownloadStatus>> = _activeStatuses.asStateFlow()
+    private val _activeStatuses = MutableStateFlow<Map<String, Map<Int, ActiveDownloadStatus>>>(emptyMap())
+    val activeStatuses: StateFlow<Map<String, Map<Int, ActiveDownloadStatus>>> = _activeStatuses.asStateFlow()
 
-    private val _batchState = MutableStateFlow(BatchDownloadState())
-    val batchState: StateFlow<BatchDownloadState> = _batchState.asStateFlow()
+    private val _batchStates = MutableStateFlow<Map<String, BatchDownloadState>>(emptyMap())
+    val batchStates: StateFlow<Map<String, BatchDownloadState>> = _batchStates.asStateFlow()
 
-    private val cancelledSurahs = ConcurrentHashMap.newKeySet<Int>()
+    private val cancelledSurahs = ConcurrentHashMap.newKeySet<String>()
 
-    fun markQueued(surahNumber: Int) {
-        cancelledSurahs.remove(surahNumber)
-        _activeStatuses.update { it + (surahNumber to ActiveDownloadStatus.Queued) }
-    }
+    private fun cancelKey(reciterId: String, surahNumber: Int): String = "$reciterId:$surahNumber"
 
-    fun markDownloading(surahNumber: Int, progressPercent: Int) {
-        _activeStatuses.update {
-            it + (surahNumber to ActiveDownloadStatus.Downloading(progressPercent.coerceIn(0, 100)))
+    fun markQueued(reciterId: String, surahNumber: Int) {
+        cancelledSurahs.remove(cancelKey(reciterId, surahNumber))
+        _activeStatuses.update { all ->
+            val current = all[reciterId].orEmpty()
+            all + (reciterId to (current + (surahNumber to ActiveDownloadStatus.Queued)))
         }
     }
 
-    fun markFailed(surahNumber: Int, reason: String) {
-        _activeStatuses.update { it + (surahNumber to ActiveDownloadStatus.Failed(reason)) }
+    fun markDownloading(reciterId: String, surahNumber: Int, progressPercent: Int) {
+        _activeStatuses.update { all ->
+            val current = all[reciterId].orEmpty()
+            all + (reciterId to (current + (surahNumber to ActiveDownloadStatus.Downloading(progressPercent.coerceIn(0, 100)))))
+        }
     }
 
-    fun clearStatus(surahNumber: Int) {
-        _activeStatuses.update { it - surahNumber }
+    fun markFailed(reciterId: String, surahNumber: Int, reason: String) {
+        _activeStatuses.update { all ->
+            val current = all[reciterId].orEmpty()
+            all + (reciterId to (current + (surahNumber to ActiveDownloadStatus.Failed(reason))))
+        }
     }
 
-    fun requestCancelSurah(surahNumber: Int) {
-        cancelledSurahs.add(surahNumber)
-        _activeStatuses.update { it - surahNumber }
+    fun clearStatus(reciterId: String, surahNumber: Int) {
+        _activeStatuses.update { all ->
+            val current = all[reciterId] ?: return@update all
+            all + (reciterId to (current - surahNumber))
+        }
     }
 
-    fun isSurahCancelled(surahNumber: Int): Boolean = cancelledSurahs.contains(surahNumber)
-
-    fun clearCancellation(surahNumber: Int) {
-        cancelledSurahs.remove(surahNumber)
+    fun requestCancelSurah(reciterId: String, surahNumber: Int) {
+        cancelledSurahs.add(cancelKey(reciterId, surahNumber))
+        clearStatus(reciterId, surahNumber)
     }
 
-    fun updateBatch(state: BatchDownloadState) {
-        _batchState.value = state
+    fun isSurahCancelled(reciterId: String, surahNumber: Int): Boolean =
+        cancelledSurahs.contains(cancelKey(reciterId, surahNumber))
+
+    fun clearCancellation(reciterId: String, surahNumber: Int) {
+        cancelledSurahs.remove(cancelKey(reciterId, surahNumber))
     }
 
-    fun clearBatchAndQueued() {
-        _batchState.value = BatchDownloadState()
-        _activeStatuses.update { current ->
-            current.filterValues { it is ActiveDownloadStatus.Failed }
+    fun updateBatch(reciterId: String, state: BatchDownloadState) {
+        _batchStates.update { it + (reciterId to state) }
+    }
+
+    fun clearBatchAndQueued(reciterId: String) {
+        _batchStates.update { it + (reciterId to BatchDownloadState()) }
+        _activeStatuses.update { all ->
+            val current = all[reciterId] ?: return@update all
+            all + (reciterId to current.filterValues { it is ActiveDownloadStatus.Failed })
         }
     }
 }

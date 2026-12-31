@@ -1,6 +1,9 @@
 <resources>
-    <string name="app_name">تلاوات محمد عامر</string>
+    <string name="app_name">تلاوات مختارة</string>
     <string name="app_subtitle">الشيخ محمد حسين عامر</string>
+    <string name="select_reciter">اختر القارئ</string>
+    <string name="reciter_coming_soon">قريباً</string>
+    <string name="reciter_coming_soon_message">تلاوات هذا القارئ ستتوفر قريباً.</string>
     <string name="last_listened_title">آخر استماع</string>
     <string name="search_placeholder">ابحث باسم السورة أو رقمها...</string>
     <string name="clear_search">مسح البحث</string>
@@ -45,7 +48,7 @@
     <string name="empty_search_title">لا توجد نتائج مطابقة</string>
     <string name="empty_search_subtitle">جرّب البحث برقم السورة أو جزء من اسمها.</string>
     <string name="download_notification_channel_name">تنزيلات السور</string>
-    <string name="download_notification_title">تحميل تلاوات القرآن</string>
+    <string name="download_notification_title">تلاوات مختارة</string>
     <string name="download_notification_single">جاري تحميل سورة %1$s (%2$d%%)</string>
     <string name="download_notification_batch">جاري تحميل %1$d من %2$d: سورة %3$s</string>
     <string name="filter_all">الكل</string>

@@ -12,6 +12,8 @@ data class Surah(
     val remoteUrl: String
         get() = "${SurahCatalog.BASE_URL}/$fileName"
 
+    fun remoteUrl(reciter: Reciter): String = "${reciter.baseUrl}/$fileName"
+
     val assetPath: String
         get() = "audio/$fileName"
 }

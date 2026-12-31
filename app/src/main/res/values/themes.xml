@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.MyApplication" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FBF7F0</item>
-        <item name="android:statusBarColor">#FBF7F0</item>
-        <item name="android:navigationBarColor">#FBF7F0</item>
+        <item name="android:windowBackground">#FAF8F4</item>
+        <item name="android:statusBarColor">#FAF8F4</item>
+        <item name="android:navigationBarColor">#FAF8F4</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
         <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
@@ -12,12 +12,12 @@
     </style>
 
     <style name="Theme.QuranAudio.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#FBF7F0</item>
+        <item name="windowSplashScreenBackground">#FAF8F4</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="postSplashScreenTheme">@style/Theme.MyApplication</item>
-        <item name="android:windowBackground">#FBF7F0</item>
-        <item name="android:statusBarColor">#FBF7F0</item>
-        <item name="android:navigationBarColor">#FBF7F0</item>
+        <item name="android:windowBackground">#FAF8F4</item>
+        <item name="android:statusBarColor">#FAF8F4</item>
+        <item name="android:navigationBarColor">#FAF8F4</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
         <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>

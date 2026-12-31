@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -39,6 +41,8 @@ import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,16 +70,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.Reciter
+import com.example.data.ReciterCatalog
 import com.example.data.Surah
 import com.example.data.SurahCatalog
 import com.example.download.SurahDownloadState
@@ -85,8 +94,8 @@ import com.example.ui.components.SurahRow
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CreamSurface
-import com.example.ui.theme.PrimaryBrown
-import com.example.ui.theme.SoftCreamGold
+import com.example.ui.theme.PrimaryNavy
+import com.example.ui.theme.SoftSelection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,6 +104,7 @@ fun QuranPlaylistScreen(
     onRequestNotificationPermissionIfNeeded: () -> Unit
 ) {
     val surahItems by viewModel.surahItems.collectAsStateWithLifecycle()
+    val selectedReciter by viewModel.selectedReciter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val onlyLocalFilter by viewModel.onlyLocalFilter.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
@@ -158,69 +168,97 @@ fun QuranPlaylistScreen(
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
             ) {
-                // Header: Title + Subtitle + Small "تحميل الكل" IconButton
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Image(
+                        painter = painterResource(id = R.drawable.header_image),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        PrimaryNavy.copy(alpha = 0.84f),
+                                        PrimaryNavy.copy(alpha = 0.92f)
+                                    )
+                                )
+                            )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.app_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
 
-                    if (batchState.isRunning) {
-                        IconButton(
-                            onClick = { viewModel.cancelAllDownloads() },
-                            modifier = Modifier.testTag("cancel_all_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cancel_all_downloads),
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    } else {
-                        IconButton(
-                            onClick = {
-                                if (remainingCount == 0) {
-                                    viewModel.startDownloadAll()
-                                } else {
-                                    showDownloadAllDialog = true
-                                }
-                            },
-                            enabled = remainingCount > 0,
-                            modifier = Modifier.testTag("download_all_button")
-                        ) {
-                            Icon(
-                                imageVector = if (remainingCount == 0) {
-                                    Icons.Rounded.CloudDone
-                                } else {
-                                    Icons.Rounded.CloudDownload
+                        if (batchState.isRunning) {
+                            IconButton(
+                                onClick = { viewModel.cancelAllDownloads() },
+                                modifier = Modifier.testTag("cancel_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.cancel_all_downloads),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            val canDownloadAll = !selectedReciter.isComingSoon && remainingCount > 0
+                            IconButton(
+                                onClick = {
+                                    if (remainingCount == 0) {
+                                        viewModel.startDownloadAll()
+                                    } else {
+                                        showDownloadAllDialog = true
+                                    }
                                 },
-                                contentDescription = stringResource(R.string.download_all),
-                                tint = if (remainingCount == 0) {
-                                    AccentGold
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                modifier = Modifier.size(24.dp)
-                            )
+                                enabled = canDownloadAll,
+                                modifier = Modifier.testTag("download_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (remainingCount == 0 && !selectedReciter.isComingSoon) {
+                                        Icons.Rounded.CloudDone
+                                    } else {
+                                        Icons.Rounded.CloudDownload
+                                    },
+                                    contentDescription = stringResource(R.string.download_all),
+                                    tint = when {
+                                        selectedReciter.isComingSoon -> Color.White.copy(alpha = 0.4f)
+                                        remainingCount == 0 -> AccentGold
+                                        else -> Color.White
+                                    },
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
                     }
                 }
+
+                ReciterDropdown(
+                    selectedReciter = selectedReciter,
+                    reciters = ReciterCatalog.reciters,
+                    onReciterSelected = viewModel::selectReciter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
 
                 // "آخر استماع" Card with cream-to-gold gradient, surah name, saved position, play button, and mosque silhouette
                 val lastSurah = SurahCatalog.getSurah(playerState.currentSurahNumber)
@@ -397,6 +435,7 @@ fun QuranPlaylistScreen(
                                 item = item,
                                 isCurrentSurah = isCurrent,
                                 isPlaying = isCurrent && playerState.isPlaying,
+                                downloadsEnabled = !selectedReciter.isComingSoon,
                                 onPlayClick = {
                                     onRequestNotificationPermissionIfNeeded()
                                     viewModel.onSurahClick(item.surah.number)
@@ -543,7 +582,7 @@ private fun LastListenedCard(
                 .fillMaxWidth()
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(SoftCreamGold, CreamSurface)
+                        colors = listOf(SoftSelection, CreamSurface)
                     )
                 )
         ) {
@@ -614,8 +653,8 @@ private fun LastListenedCard(
 
 @Composable
 private fun MosqueSilhouette(modifier: Modifier = Modifier) {
-    val silhouetteColor = PrimaryBrown.copy(alpha = 0.11f)
-    val accentColor = AccentGold.copy(alpha = 0.22f)
+    val silhouetteColor = PrimaryNavy.copy(alpha = 0.11f)
+    val accentColor = AccentGold.copy(alpha = 0.25f)
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -693,6 +732,122 @@ private fun MosqueSilhouette(modifier: Modifier = Modifier) {
             close()
         }
         drawPath(path = capPath, color = silhouetteColor)
+    }
+}
+
+@Composable
+private fun ReciterDropdown(
+    selectedReciter: Reciter,
+    reciters: List<Reciter>,
+    onReciterSelected: (Reciter) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { expanded = true }
+                .testTag("reciter_dropdown"),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = selectedReciter.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selectedReciter.isComingSoon) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SoftSelection
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reciter_coming_soon),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PrimaryNavy,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = stringResource(R.string.select_reciter),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+        ) {
+            reciters.forEach { reciter ->
+                val isSelected = reciter.id == selectedReciter.id
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = reciter.name,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                ),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                            if (reciter.isComingSoon) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = SoftSelection
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.reciter_coming_soon),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PrimaryNavy,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onReciterSelected(reciter)
+                    },
+                    modifier = Modifier.background(
+                        if (isSelected) SoftSelection else Color.Transparent
+                    )
+                )
+            }
+        }
     }
 }
 

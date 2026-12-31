@@ -80,7 +80,7 @@ import com.example.data.SurahCatalog
 import com.example.player.PlayerUiState
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CreamSurface
-import com.example.ui.theme.SoftCreamGold
+import com.example.ui.theme.SoftSelection
 import java.util.Locale
 import kotlin.math.abs
 
@@ -170,7 +170,7 @@ fun MiniPlayerBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "سورة ${currentSurah.name} · ${currentSurah.number}",
+                        text = "سورة ${currentSurah.name} · ${playerState.currentReciter.name}",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -513,7 +513,7 @@ fun FullPlayerBottomSheet(
                     .clip(RoundedCornerShape(28.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(CreamSurface, SoftCreamGold)
+                            colors = listOf(CreamSurface, SoftSelection)
                         )
                     )
                     .padding(6.dp)
@@ -547,7 +547,7 @@ fun FullPlayerBottomSheet(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = stringResource(R.string.app_subtitle),
+                text = playerState.currentReciter.name,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

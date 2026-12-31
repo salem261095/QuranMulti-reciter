@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.media3.common.Player
 import kotlinx.coroutines.flow.Flow
@@ -29,23 +30,60 @@ class PlaybackPreferencesRepository(private val context: Context) {
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val REPEAT_MODE = intPreferencesKey("repeat_mode")
+        val SELECTED_RECITER_ID = stringPreferencesKey("selected_reciter_id")
+
+        fun lastSurahFor(reciterId: String) = intPreferencesKey("last_surah_$reciterId")
+        fun lastPositionFor(reciterId: String) = longPreferencesKey("last_position_ms_$reciterId")
+    }
+
+    val selectedReciterIdFlow: Flow<String> = context.playbackDataStore.data.map { prefs ->
+        ReciterCatalog.getReciter(prefs[Keys.SELECTED_RECITER_ID]).id
     }
 
     val savedStateFlow: Flow<SavedPlaybackState> = context.playbackDataStore.data.map { prefs ->
-        SavedPlaybackState(
-            lastSurahNumber = (prefs[Keys.LAST_SURAH] ?: 1).coerceIn(1, 114),
-            lastPositionMs = (prefs[Keys.LAST_POSITION_MS] ?: 0L).coerceAtLeast(0L),
+        val reciterId = ReciterCatalog.getReciter(prefs[Keys.SELECTED_RECITER_ID]).id
+        readStateForReciter(prefs, reciterId)
+    }
+
+    private fun readStateForReciter(prefs: Preferences, reciterId: String): SavedPlaybackState {
+        val surahKey = Keys.lastSurahFor(reciterId)
+        val posKey = Keys.lastPositionFor(reciterId)
+        val rawSurah = prefs[surahKey]
+            ?: if (reciterId == ReciterCatalog.AMER.id) prefs[Keys.LAST_SURAH] else null
+        val rawPos = prefs[posKey]
+            ?: if (reciterId == ReciterCatalog.AMER.id) prefs[Keys.LAST_POSITION_MS] else null
+        return SavedPlaybackState(
+            lastSurahNumber = (rawSurah ?: 1).coerceIn(1, 114),
+            lastPositionMs = (rawPos ?: 0L).coerceAtLeast(0L),
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
             repeatMode = prefs[Keys.REPEAT_MODE] ?: Player.REPEAT_MODE_OFF
         )
     }
 
-    suspend fun getSavedState(): SavedPlaybackState = savedStateFlow.first()
+    suspend fun getSelectedReciterId(): String = selectedReciterIdFlow.first()
 
-    suspend fun saveLastSurahAndPosition(surahNumber: Int, positionMs: Long) {
+    suspend fun saveSelectedReciterId(reciterId: String) {
+        val validId = ReciterCatalog.getReciter(reciterId).id
         context.playbackDataStore.edit { prefs ->
-            prefs[Keys.LAST_SURAH] = surahNumber.coerceIn(1, 114)
-            prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            prefs[Keys.SELECTED_RECITER_ID] = validId
+        }
+    }
+
+    suspend fun getSavedState(reciterId: String? = null): SavedPlaybackState {
+        val prefs = context.playbackDataStore.data.first()
+        val resolvedId = ReciterCatalog.getReciter(reciterId ?: prefs[Keys.SELECTED_RECITER_ID]).id
+        return readStateForReciter(prefs, resolvedId)
+    }
+
+    suspend fun saveLastSurahAndPosition(
+        surahNumber: Int,
+        positionMs: Long,
+        reciterId: String = ReciterCatalog.DEFAULT.id
+    ) {
+        val validId = ReciterCatalog.getReciter(reciterId).id
+        context.playbackDataStore.edit { prefs ->
+            prefs[Keys.lastSurahFor(validId)] = surahNumber.coerceIn(1, 114)
+            prefs[Keys.lastPositionFor(validId)] = positionMs.coerceAtLeast(0L)
         }
     }
 

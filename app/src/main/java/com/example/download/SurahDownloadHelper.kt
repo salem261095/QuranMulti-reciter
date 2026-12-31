@@ -3,6 +3,7 @@ package com.example.download
 import android.content.Context
 import com.example.R
 import com.example.data.AudioStorageManager
+import com.example.data.Reciter
 import com.example.data.Surah
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,11 +25,18 @@ class SurahDownloadHelper(
     private val storageManager: AudioStorageManager
 ) {
     suspend fun downloadSurah(
+        reciter: Reciter,
         surah: Surah,
         isCancelled: () -> Boolean,
         onProgress: suspend (percent: Int) -> Unit
     ): DownloadOutcome = withContext(Dispatchers.IO) {
-        if (storageManager.isAvailableLocally(surah)) {
+        if (reciter.isComingSoon) {
+            return@withContext DownloadOutcome.Failure(
+                message = context.getString(R.string.reciter_coming_soon_message)
+            )
+        }
+
+        if (storageManager.isAvailableLocally(surah, reciter)) {
             return@withContext DownloadOutcome.AlreadyLocal
         }
 
@@ -39,15 +47,15 @@ class SurahDownloadHelper(
             )
         }
 
-        val tmpFile = storageManager.getTempFile(surah)
-        val targetFile = storageManager.getDownloadedFile(surah)
+        val tmpFile = storageManager.getTempFile(surah, reciter)
+        val targetFile = storageManager.getDownloadedFile(surah, reciter)
         if (tmpFile.exists()) {
             tmpFile.delete()
         }
         tmpFile.parentFile?.mkdirs()
 
         val request = Request.Builder()
-            .url(surah.remoteUrl)
+            .url(surah.remoteUrl(reciter))
             .get()
             .build()
 
@@ -114,8 +122,7 @@ class SurahDownloadHelper(
                     )
                 }
 
-                // Double-check destination wasn't populated concurrently; never overwrite existing valid file
-                if (storageManager.isAvailableLocally(surah)) {
+                if (storageManager.isAvailableLocally(surah, reciter)) {
                     return@withContext DownloadOutcome.AlreadyLocal
                 }
 

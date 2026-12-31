@@ -13,98 +13,127 @@ enum class LocalAudioSource {
 
 class AudioStorageManager(private val context: Context) {
 
-    private val audioDir: File by lazy {
+    private val rootAudioDir: File by lazy {
         File(context.filesDir, "audio").apply {
             if (!exists()) mkdirs()
         }
     }
 
-    // Expected bundled numbers: 001 and 058..114, checked dynamically at runtime.
-    // If a bundled file is missing from assets/audio, it is treated as downloadable.
+    init {
+        migrateLegacyDownloadsToAmer()
+    }
+
+    private fun migrateLegacyDownloadsToAmer() {
+        val legacyFiles = rootAudioDir.listFiles() ?: return
+        val amerDir = getReciterAudioDir(ReciterCatalog.AMER)
+        for (file in legacyFiles) {
+            if (file.isFile && (file.name.endsWith(".opus") || file.name.endsWith(".opus.tmp"))) {
+                val target = File(amerDir, file.name)
+                if (!target.exists()) {
+                    if (!file.renameTo(target)) {
+                        runCatching {
+                            file.copyTo(target, overwrite = false)
+                            file.delete()
+                        }
+                    }
+                } else {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    private fun getReciterAudioDir(reciter: Reciter): File {
+        return File(rootAudioDir, reciter.id).apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
     private val bundledFileSet: Set<String> by lazy {
         runCatching {
             context.assets.list("audio")?.toSet() ?: emptySet()
         }.getOrDefault(emptySet())
     }
 
-    fun isBundledAvailable(surah: Surah): Boolean {
+    fun isBundledAvailable(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): Boolean {
+        if (!reciter.hasBundledAudio) return false
         if (!bundledFileSet.contains(surah.fileName)) return false
         return runCatching {
             context.assets.open(surah.assetPath).use { true }
         }.getOrDefault(false)
     }
 
-    fun getDownloadedFile(surah: Surah): File {
-        return File(audioDir, surah.fileName)
+    fun getDownloadedFile(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): File {
+        return File(getReciterAudioDir(reciter), surah.fileName)
     }
 
-    fun getTempFile(surah: Surah): File {
-        return File(audioDir, "${surah.fileName}.tmp")
+    fun getTempFile(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): File {
+        return File(getReciterAudioDir(reciter), "${surah.fileName}.tmp")
     }
 
-    fun isDownloaded(surah: Surah): Boolean {
-        val file = getDownloadedFile(surah)
+    fun isDownloaded(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): Boolean {
+        val file = getDownloadedFile(surah, reciter)
         return file.exists() && file.isFile && file.length() > 0L
     }
 
-    fun getLocalSource(surah: Surah): LocalAudioSource {
+    fun getLocalSource(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): LocalAudioSource {
         return when {
-            isDownloaded(surah) -> LocalAudioSource.DOWNLOADED_FILE
-            isBundledAvailable(surah) -> LocalAudioSource.BUNDLED_ASSET
+            isDownloaded(surah, reciter) -> LocalAudioSource.DOWNLOADED_FILE
+            isBundledAvailable(surah, reciter) -> LocalAudioSource.BUNDLED_ASSET
             else -> LocalAudioSource.NONE
         }
     }
 
-    fun isAvailableLocally(surah: Surah): Boolean {
-        return getLocalSource(surah) != LocalAudioSource.NONE
+    fun isAvailableLocally(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): Boolean {
+        return getLocalSource(surah, reciter) != LocalAudioSource.NONE
     }
 
-    fun getPlayableUri(surah: Surah): Uri {
-        val downloadedFile = getDownloadedFile(surah)
+    fun getPlayableUri(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): Uri {
+        val downloadedFile = getDownloadedFile(surah, reciter)
         if (downloadedFile.exists() && downloadedFile.isFile && downloadedFile.length() > 0L) {
             return Uri.fromFile(downloadedFile)
         }
-        if (isBundledAvailable(surah)) {
+        if (isBundledAvailable(surah, reciter)) {
             return Uri.parse("asset:///${surah.assetPath}")
         }
-        return Uri.parse(surah.remoteUrl)
+        return Uri.parse(surah.remoteUrl(reciter))
     }
 
-    fun deleteDownloaded(surah: Surah): Boolean {
-        val tmp = getTempFile(surah)
+    fun deleteDownloaded(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): Boolean {
+        val tmp = getTempFile(surah, reciter)
         if (tmp.exists()) tmp.delete()
-        val file = getDownloadedFile(surah)
+        val file = getDownloadedFile(surah, reciter)
         return if (file.exists()) file.delete() else false
     }
 
     fun getAvailableFreeBytes(): Long {
-        if (!audioDir.exists()) audioDir.mkdirs()
-        val stat = StatFs(audioDir.absolutePath)
+        if (!rootAudioDir.exists()) rootAudioDir.mkdirs()
+        val stat = StatFs(rootAudioDir.absolutePath)
         return stat.availableBytes
     }
 
     fun hasEnoughSpace(requiredBytes: Long): Boolean {
-        val safetyMarginBytes = 10L * 1024L * 1024L // 10 MB buffer
+        val safetyMarginBytes = 10L * 1024L * 1024L
         val minimumRequired = if (requiredBytes > 0L) {
             requiredBytes + safetyMarginBytes
         } else {
-            25L * 1024L * 1024L // 25 MB minimum when server omits Content-Length
+            25L * 1024L * 1024L
         }
         return getAvailableFreeBytes() >= minimumRequired
     }
 
-    fun getDownloadedSizeBytes(surah: Surah): Long {
-        val file = getDownloadedFile(surah)
+    fun getDownloadedSizeBytes(surah: Surah, reciter: Reciter = ReciterCatalog.DEFAULT): Long {
+        val file = getDownloadedFile(surah, reciter)
         return if (file.exists() && file.isFile) file.length() else 0L
     }
 
-    fun getTotalDownloadedBytes(): Long {
-        val files = audioDir.listFiles() ?: return 0L
+    fun getTotalDownloadedBytes(reciter: Reciter = ReciterCatalog.DEFAULT): Long {
+        val files = getReciterAudioDir(reciter).listFiles() ?: return 0L
         return files.filter { it.isFile && it.name.endsWith(".opus") }.sumOf { it.length() }
     }
 
-    fun scanLocalFilesMap(): Map<String, Long> {
-        val files = audioDir.listFiles() ?: return emptyMap()
+    fun scanLocalFilesMap(reciter: Reciter = ReciterCatalog.DEFAULT): Map<String, Long> {
+        val files = getReciterAudioDir(reciter).listFiles() ?: return emptyMap()
         val result = HashMap<String, Long>(files.size)
         for (file in files) {
             if (file.isFile && file.name.endsWith(".opus")) {
@@ -117,5 +146,6 @@ class AudioStorageManager(private val context: Context) {
         return result
     }
 
-    fun getBundledFileNames(): Set<String> = bundledFileSet
+    fun getBundledFileNames(reciter: Reciter = ReciterCatalog.DEFAULT): Set<String> =
+        if (reciter.hasBundledAudio) bundledFileSet else emptySet()
 }

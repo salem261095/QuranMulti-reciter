@@ -11,13 +11,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-private val QuranWarmLightColorScheme = lightColorScheme(
-    primary = PrimaryBrown,
+private val QuranNavyLightColorScheme = lightColorScheme(
+    primary = PrimaryNavy,
     onPrimary = Color.White,
-    primaryContainer = BrownContainer,
-    onPrimaryContainer = OnBrownContainer,
+    primaryContainer = NavyContainer,
+    onPrimaryContainer = OnNavyContainer,
     secondary = AccentGold,
-    onSecondary = Color.White,
+    onSecondary = TextPrimary,
     secondaryContainer = GoldContainer,
     onSecondaryContainer = OnGoldContainer,
     tertiary = AccentGold,
@@ -26,11 +26,11 @@ private val QuranWarmLightColorScheme = lightColorScheme(
     onBackground = TextPrimary,
     surface = PureWhiteSurface,
     onSurface = TextPrimary,
-    surfaceVariant = BrownContainer,
+    surfaceVariant = NavyContainer,
     onSurfaceVariant = TextSecondary,
     surfaceContainerLowest = PureWhiteSurface,
     surfaceContainerLow = CreamSurface,
-    surfaceContainer = PlayingRowGold,
+    surfaceContainer = PlayingRowNavy,
     outline = CardBorderSubtle,
     outlineVariant = DividerSubtle,
     error = ErrorCrimson,
@@ -52,7 +52,7 @@ fun QuranAudioTheme(
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
-            colorScheme = QuranWarmLightColorScheme,
+            colorScheme = QuranNavyLightColorScheme,
             typography = Typography,
             shapes = QuranShapes,
             content = content

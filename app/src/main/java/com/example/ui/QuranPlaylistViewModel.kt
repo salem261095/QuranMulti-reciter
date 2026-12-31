@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.QuranAudioApp
 import com.example.R
+import com.example.data.Reciter
+import com.example.data.ReciterCatalog
 import com.example.data.Surah
 import com.example.data.SurahCatalog
 import com.example.download.ActiveDownloadStatus
@@ -48,19 +50,41 @@ class QuranPlaylistViewModel(application: Application) : AndroidViewModel(applic
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
 
+    val selectedReciter: StateFlow<Reciter> = container.preferencesRepository.selectedReciterIdFlow
+        .map { ReciterCatalog.getReciter(it) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            ReciterCatalog.DEFAULT
+        )
+
     val playerState: StateFlow<PlayerUiState> = playbackClient.uiState
-    val batchDownloadState: StateFlow<BatchDownloadState> = registry.batchState
+
+    val batchDownloadState: StateFlow<BatchDownloadState> = combine(
+        selectedReciter,
+        registry.batchStates
+    ) { reciter, allBatches ->
+        allBatches[reciter.id] ?: BatchDownloadState()
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        BatchDownloadState()
+    )
+
     val isOnline: StateFlow<Boolean> = container.networkMonitor.isOnline
 
-    private val localSnapshot: StateFlow<Map<Int, SurahDownloadState>> =
+    private val localSnapshot: StateFlow<Map<Int, SurahDownloadState>> = combine(
+        selectedReciter,
         coordinator.storageVersion
-            .map { coordinator.scanLocalStates() }
-            .flowOn(Dispatchers.IO)
-            .stateIn(
-                viewModelScope,
-                SharingStarted.WhileSubscribed(5000L),
-                emptyMap()
-            )
+    ) { reciter, _ ->
+        coordinator.scanLocalStates(reciter)
+    }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            emptyMap()
+        )
 
     val localAvailableCount: StateFlow<Int> = localSnapshot
         .map { snapshot ->
@@ -92,11 +116,13 @@ class QuranPlaylistViewModel(application: Application) : AndroidViewModel(applic
         )
 
     val surahItems: StateFlow<List<SurahListItemUi>> = combine(
+        selectedReciter,
         _searchQuery,
         _onlyLocalFilter,
         registry.activeStatuses,
         localSnapshot
-    ) { query, onlyLocal, activeStatuses, snapshot ->
+    ) { reciter, query, onlyLocal, allActiveStatuses, snapshot ->
+        val activeStatuses = allActiveStatuses[reciter.id].orEmpty()
         SurahCatalog.surahs
             .asSequence()
             .filter { SurahCatalog.matchesQuery(it, query) }
@@ -144,6 +170,12 @@ class QuranPlaylistViewModel(application: Application) : AndroidViewModel(applic
 
     fun onStop() {
         playbackClient.disconnect()
+    }
+
+    fun selectReciter(reciter: Reciter) {
+        if (reciter.id == selectedReciter.value.id) return
+        playbackClient.switchReciter(reciter)
+        coordinator.notifyStorageChanged()
     }
 
     fun onSearchQueryChange(query: String) {
@@ -199,31 +231,36 @@ class QuranPlaylistViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun downloadSurah(surahNumber: Int) {
+        val reciter = selectedReciter.value
+        if (reciter.isComingSoon) return
         if (!container.networkMonitor.isOnlineNow()) {
             _uiMessages.tryEmit(
                 getApplication<Application>().getString(R.string.error_no_internet_playback)
             )
-            // Still allow WorkManager to queue with NetworkType.CONNECTED, or notify user
         }
-        coordinator.enqueueSurahDownload(surahNumber)
+        coordinator.enqueueSurahDownload(reciter, surahNumber)
     }
 
     fun cancelSurahDownload(surahNumber: Int) {
-        coordinator.cancelSurahDownload(surahNumber)
+        coordinator.cancelSurahDownload(selectedReciter.value, surahNumber)
     }
 
     fun retrySurahDownload(surahNumber: Int) {
-        coordinator.retrySurahDownload(surahNumber)
+        val reciter = selectedReciter.value
+        if (reciter.isComingSoon) return
+        coordinator.retrySurahDownload(reciter, surahNumber)
     }
 
     fun deleteDownloadedSurah(surahNumber: Int) {
-        coordinator.deleteDownloadedSurah(surahNumber)
+        coordinator.deleteDownloadedSurah(selectedReciter.value, surahNumber)
     }
 
     fun startDownloadAll() {
+        val reciter = selectedReciter.value
+        if (reciter.isComingSoon) return
         viewModelScope.launch {
             val remaining = withContext(Dispatchers.IO) {
-                coordinator.countRemainingToDownload()
+                coordinator.countRemainingToDownload(reciter)
             }
             if (remaining == 0) {
                 _uiMessages.tryEmit(
@@ -232,12 +269,12 @@ class QuranPlaylistViewModel(application: Application) : AndroidViewModel(applic
                 return@launch
             }
             withContext(Dispatchers.IO) {
-                coordinator.enqueueDownloadAll()
+                coordinator.enqueueDownloadAll(reciter)
             }
         }
     }
 
     fun cancelAllDownloads() {
-        coordinator.cancelAllDownloads()
+        coordinator.cancelAllDownloads(selectedReciter.value)
     }
 }

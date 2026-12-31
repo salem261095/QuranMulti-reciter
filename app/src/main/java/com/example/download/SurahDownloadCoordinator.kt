@@ -9,6 +9,8 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.data.AudioStorageManager
+import com.example.data.Reciter
+import com.example.data.ReciterCatalog
 import com.example.data.Surah
 import com.example.data.SurahCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,15 +33,19 @@ class SurahDownloadCoordinator(
         _storageVersion.update { it + 1L }
     }
 
-    fun getSurahState(surah: Surah, activeStatuses: Map<Int, ActiveDownloadStatus>): SurahDownloadState {
+    fun getSurahState(
+        reciter: Reciter,
+        surah: Surah,
+        activeStatuses: Map<Int, ActiveDownloadStatus>
+    ): SurahDownloadState {
         return when (val active = activeStatuses[surah.number]) {
             is ActiveDownloadStatus.Downloading -> SurahDownloadState.Downloading(active.progressPercent)
             is ActiveDownloadStatus.Queued -> SurahDownloadState.Queued
             is ActiveDownloadStatus.Failed -> SurahDownloadState.Failed(active.reason)
             null -> when {
-                storageManager.isDownloaded(surah) ->
-                    SurahDownloadState.Downloaded(storageManager.getDownloadedSizeBytes(surah))
-                storageManager.isBundledAvailable(surah) ->
+                storageManager.isDownloaded(surah, reciter) ->
+                    SurahDownloadState.Downloaded(storageManager.getDownloadedSizeBytes(surah, reciter))
+                storageManager.isBundledAvailable(surah, reciter) ->
                     SurahDownloadState.Bundled
                 else ->
                     SurahDownloadState.NotDownloaded
@@ -47,9 +53,9 @@ class SurahDownloadCoordinator(
         }
     }
 
-    fun scanLocalStates(): Map<Int, SurahDownloadState> {
-        val downloadedFiles = storageManager.scanLocalFilesMap()
-        val bundledFiles = storageManager.getBundledFileNames()
+    fun scanLocalStates(reciter: Reciter = ReciterCatalog.DEFAULT): Map<Int, SurahDownloadState> {
+        val downloadedFiles = storageManager.scanLocalFilesMap(reciter)
+        val bundledFiles = storageManager.getBundledFileNames(reciter)
         val result = HashMap<Int, SurahDownloadState>(SurahCatalog.surahs.size)
         for (surah in SurahCatalog.surahs) {
             val downloadedSize = downloadedFiles[surah.fileName]
@@ -65,104 +71,116 @@ class SurahDownloadCoordinator(
         return result
     }
 
-    fun countRemainingToDownload(): Int {
-        return SurahCatalog.surahs.count { !storageManager.isAvailableLocally(it) }
+    fun countRemainingToDownload(reciter: Reciter = ReciterCatalog.DEFAULT): Int {
+        if (reciter.isComingSoon) return SurahCatalog.surahs.size
+        return SurahCatalog.surahs.count { !storageManager.isAvailableLocally(it, reciter) }
     }
 
-    fun countLocallyAvailable(): Int {
-        return SurahCatalog.surahs.count { storageManager.isAvailableLocally(it) }
+    fun countLocallyAvailable(reciter: Reciter = ReciterCatalog.DEFAULT): Int {
+        return SurahCatalog.surahs.count { storageManager.isAvailableLocally(it, reciter) }
     }
 
-    fun enqueueSurahDownload(surahNumber: Int) {
+    fun enqueueSurahDownload(reciter: Reciter, surahNumber: Int) {
+        if (reciter.isComingSoon) return
         val surah = SurahCatalog.getSurah(surahNumber)
-        if (storageManager.isAvailableLocally(surah)) {
-            registry.clearStatus(surahNumber)
+        if (storageManager.isAvailableLocally(surah, reciter)) {
+            registry.clearStatus(reciter.id, surahNumber)
             notifyStorageChanged()
             return
         }
 
-        registry.clearCancellation(surahNumber)
-        registry.markQueued(surahNumber)
+        registry.clearCancellation(reciter.id, surahNumber)
+        registry.markQueued(reciter.id, surahNumber)
 
         val request = OneTimeWorkRequestBuilder<DownloadSurahWorker>()
-            .setInputData(workDataOf(DownloadSurahWorker.KEY_SURAH_NUMBER to surahNumber))
+            .setInputData(
+                workDataOf(
+                    DownloadSurahWorker.KEY_SURAH_NUMBER to surahNumber,
+                    DownloadSurahWorker.KEY_RECITER_ID to reciter.id
+                )
+            )
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
             )
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .addTag(TAG_SINGLE_DOWNLOAD)
+            .addTag(singleTag(reciter.id))
             .build()
 
         workManager.enqueueUniqueWork(
-            uniqueWorkName(surahNumber),
+            uniqueWorkName(reciter.id, surahNumber),
             ExistingWorkPolicy.KEEP,
             request
         )
     }
 
-    fun retrySurahDownload(surahNumber: Int) {
-        registry.clearStatus(surahNumber)
-        workManager.cancelUniqueWork(uniqueWorkName(surahNumber))
-        enqueueSurahDownload(surahNumber)
+    fun retrySurahDownload(reciter: Reciter, surahNumber: Int) {
+        registry.clearStatus(reciter.id, surahNumber)
+        workManager.cancelUniqueWork(uniqueWorkName(reciter.id, surahNumber))
+        enqueueSurahDownload(reciter, surahNumber)
     }
 
-    fun cancelSurahDownload(surahNumber: Int) {
-        registry.requestCancelSurah(surahNumber)
-        workManager.cancelUniqueWork(uniqueWorkName(surahNumber))
-        val tmp = storageManager.getTempFile(SurahCatalog.getSurah(surahNumber))
+    fun cancelSurahDownload(reciter: Reciter, surahNumber: Int) {
+        registry.requestCancelSurah(reciter.id, surahNumber)
+        workManager.cancelUniqueWork(uniqueWorkName(reciter.id, surahNumber))
+        val tmp = storageManager.getTempFile(SurahCatalog.getSurah(surahNumber), reciter)
         if (tmp.exists()) tmp.delete()
     }
 
-    fun enqueueDownloadAll() {
-        if (countRemainingToDownload() == 0) {
+    fun enqueueDownloadAll(reciter: Reciter) {
+        if (reciter.isComingSoon) return
+        if (countRemainingToDownload(reciter) == 0) {
             notifyStorageChanged()
             return
         }
 
         val request = OneTimeWorkRequestBuilder<DownloadAllWorker>()
+            .setInputData(workDataOf(DownloadSurahWorker.KEY_RECITER_ID to reciter.id))
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
             )
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .addTag(TAG_ALL_DOWNLOAD)
+            .addTag(batchTag(reciter.id))
             .build()
 
         workManager.enqueueUniqueWork(
-            WORK_NAME_DOWNLOAD_ALL,
+            batchWorkName(reciter.id),
             ExistingWorkPolicy.KEEP,
             request
         )
     }
 
-    fun cancelAllDownloads() {
-        SurahCatalog.surahs.forEach { registry.requestCancelSurah(it.number) }
-        workManager.cancelUniqueWork(WORK_NAME_DOWNLOAD_ALL)
-        workManager.cancelAllWorkByTag(TAG_SINGLE_DOWNLOAD)
-        registry.clearBatchAndQueued()
+    fun cancelAllDownloads(reciter: Reciter) {
+        SurahCatalog.surahs.forEach { registry.requestCancelSurah(reciter.id, it.number) }
+        workManager.cancelUniqueWork(batchWorkName(reciter.id))
+        workManager.cancelAllWorkByTag(singleTag(reciter.id))
+        registry.clearBatchAndQueued(reciter.id)
         SurahCatalog.surahs.forEach {
-            val tmp = storageManager.getTempFile(it)
+            val tmp = storageManager.getTempFile(it, reciter)
             if (tmp.exists()) tmp.delete()
         }
     }
 
-    fun deleteDownloadedSurah(surahNumber: Int): Boolean {
+    fun deleteDownloadedSurah(reciter: Reciter, surahNumber: Int): Boolean {
         val surah = SurahCatalog.getSurah(surahNumber)
-        registry.clearStatus(surahNumber)
-        val deleted = storageManager.deleteDownloaded(surah)
+        registry.clearStatus(reciter.id, surahNumber)
+        val deleted = storageManager.deleteDownloaded(surah, reciter)
         notifyStorageChanged()
         return deleted
     }
 
-    private fun uniqueWorkName(surahNumber: Int): String =
-        String.format(Locale.US, "download_surah_%03d", surahNumber)
+    private fun uniqueWorkName(reciterId: String, surahNumber: Int): String =
+        String.format(Locale.US, "download_surah_%s_%03d", reciterId, surahNumber)
 
-    companion object {
-        private const val TAG_SINGLE_DOWNLOAD = "quran_single_download"
-        private const val TAG_ALL_DOWNLOAD = "quran_all_download"
-        private const val WORK_NAME_DOWNLOAD_ALL = "download_all_surahs"
-    }
+    private fun batchWorkName(reciterId: String): String =
+        "download_all_surahs_$reciterId"
+
+    private fun singleTag(reciterId: String): String =
+        "quran_single_download_$reciterId"
+
+    private fun batchTag(reciterId: String): String =
+        "quran_all_download_$reciterId"
 }

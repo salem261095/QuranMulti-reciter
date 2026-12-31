@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.QuranAudioApp
 import com.example.R
+import com.example.data.ReciterCatalog
 import com.example.data.SurahCatalog
 
 class DownloadAllWorker(
@@ -20,22 +21,25 @@ class DownloadAllWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        val reciter = ReciterCatalog.getReciter(inputData.getString(DownloadSurahWorker.KEY_RECITER_ID))
+        if (reciter.isComingSoon) return Result.failure()
+
         val container = (applicationContext as QuranAudioApp).container
         val storageManager = container.storageManager
         val registry = container.downloadRegistry
         val downloadHelper = container.downloadHelper
         val coordinator = container.downloadCoordinator
 
-        val targets = SurahCatalog.surahs.filter { !storageManager.isAvailableLocally(it) }
+        val targets = SurahCatalog.surahs.filter { !storageManager.isAvailableLocally(it, reciter) }
         if (targets.isEmpty()) {
-            registry.clearBatchAndQueued()
+            registry.clearBatchAndQueued(reciter.id)
             coordinator.notifyStorageChanged()
             return Result.success()
         }
 
         targets.forEach { surah ->
-            registry.clearCancellation(surah.number)
-            registry.markQueued(surah.number)
+            registry.clearCancellation(reciter.id, surah.number)
+            registry.markQueued(reciter.id, surah.number)
         }
 
         ensureNotificationChannel()
@@ -43,6 +47,7 @@ class DownloadAllWorker(
         var completed = 0
 
         registry.updateBatch(
+            reciter.id,
             BatchDownloadState(
                 isRunning = true,
                 completedCount = 0,
@@ -53,28 +58,29 @@ class DownloadAllWorker(
         )
 
         runCatching {
-            setForeground(createForegroundInfo(1, total, targets.first().name, 0))
+            setForeground(createForegroundInfo(reciter.name, 1, total, targets.first().name, 0))
         }
 
         try {
             for ((index, surah) in targets.withIndex()) {
                 if (isStopped) break
 
-                if (registry.isSurahCancelled(surah.number)) {
-                    registry.clearCancellation(surah.number)
-                    registry.clearStatus(surah.number)
+                if (registry.isSurahCancelled(reciter.id, surah.number)) {
+                    registry.clearCancellation(reciter.id, surah.number)
+                    registry.clearStatus(reciter.id, surah.number)
                     completed++
                     continue
                 }
 
-                if (storageManager.isAvailableLocally(surah)) {
-                    registry.clearStatus(surah.number)
+                if (storageManager.isAvailableLocally(surah, reciter)) {
+                    registry.clearStatus(reciter.id, surah.number)
                     completed++
                     continue
                 }
 
-                registry.markDownloading(surah.number, 0)
+                registry.markDownloading(reciter.id, surah.number, 0)
                 registry.updateBatch(
+                    reciter.id,
                     BatchDownloadState(
                         isRunning = true,
                         completedCount = completed,
@@ -88,11 +94,13 @@ class DownloadAllWorker(
                 val currentStep = index + 1
 
                 val outcome = downloadHelper.downloadSurah(
+                    reciter = reciter,
                     surah = surah,
-                    isCancelled = { isStopped || registry.isSurahCancelled(surah.number) },
+                    isCancelled = { isStopped || registry.isSurahCancelled(reciter.id, surah.number) },
                     onProgress = { percent ->
-                        registry.markDownloading(surah.number, percent)
+                        registry.markDownloading(reciter.id, surah.number, percent)
                         registry.updateBatch(
+                            reciter.id,
                             BatchDownloadState(
                                 isRunning = true,
                                 completedCount = completed,
@@ -105,7 +113,7 @@ class DownloadAllWorker(
                             lastNotifyProgress = percent
                             runCatching {
                                 setForeground(
-                                    createForegroundInfo(currentStep, total, surah.name, percent)
+                                    createForegroundInfo(reciter.name, currentStep, total, surah.name, percent)
                                 )
                             }
                         }
@@ -115,29 +123,28 @@ class DownloadAllWorker(
                 when (outcome) {
                     is DownloadOutcome.Success,
                     is DownloadOutcome.AlreadyLocal -> {
-                        registry.clearCancellation(surah.number)
-                        registry.clearStatus(surah.number)
+                        registry.clearCancellation(reciter.id, surah.number)
+                        registry.clearStatus(reciter.id, surah.number)
                         completed++
                         coordinator.notifyStorageChanged()
                     }
                     is DownloadOutcome.Cancelled -> {
-                        registry.clearCancellation(surah.number)
-                        registry.clearStatus(surah.number)
+                        registry.clearCancellation(reciter.id, surah.number)
+                        registry.clearStatus(reciter.id, surah.number)
                         if (isStopped) break
                         completed++
                     }
                     is DownloadOutcome.Failure -> {
-                        registry.markFailed(surah.number, outcome.message)
+                        registry.markFailed(reciter.id, surah.number, outcome.message)
                         completed++
                         if (outcome.isOutOfSpace) {
-                            // Stop batch if device ran out of storage space
                             break
                         }
                     }
                 }
             }
         } finally {
-            registry.clearBatchAndQueued()
+            registry.clearBatchAndQueued(reciter.id)
             coordinator.notifyStorageChanged()
         }
 
@@ -145,6 +152,7 @@ class DownloadAllWorker(
     }
 
     private fun createForegroundInfo(
+        reciterName: String,
         currentStep: Int,
         total: Int,
         surahName: String,
@@ -168,7 +176,7 @@ class DownloadAllWorker(
             DownloadSurahWorker.CHANNEL_ID
         )
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText("$reciterName · $text")
             .setSmallIcon(R.drawable.ic_notification_quran)
             .setProgress(overallMax, overallProgress, false)
             .setOngoing(true)

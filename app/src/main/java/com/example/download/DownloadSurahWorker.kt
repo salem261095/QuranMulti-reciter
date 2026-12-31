@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.QuranAudioApp
 import com.example.R
+import com.example.data.ReciterCatalog
 import com.example.data.SurahCatalog
 
 class DownloadSurahWorker(
@@ -24,6 +25,9 @@ class DownloadSurahWorker(
         val surahNumber = inputData.getInt(KEY_SURAH_NUMBER, -1)
         if (surahNumber !in 1..114) return Result.failure()
 
+        val reciter = ReciterCatalog.getReciter(inputData.getString(KEY_RECITER_ID))
+        if (reciter.isComingSoon) return Result.failure()
+
         val container = (applicationContext as QuranAudioApp).container
         val storageManager = container.storageManager
         val registry = container.downloadRegistry
@@ -32,35 +36,36 @@ class DownloadSurahWorker(
 
         val surah = SurahCatalog.getSurah(surahNumber)
 
-        if (storageManager.isAvailableLocally(surah)) {
-            registry.clearStatus(surahNumber)
+        if (storageManager.isAvailableLocally(surah, reciter)) {
+            registry.clearStatus(reciter.id, surahNumber)
             coordinator.notifyStorageChanged()
             return Result.success()
         }
 
-        if (registry.isSurahCancelled(surahNumber) || isStopped) {
-            registry.clearStatus(surahNumber)
+        if (registry.isSurahCancelled(reciter.id, surahNumber) || isStopped) {
+            registry.clearStatus(reciter.id, surahNumber)
             return Result.success()
         }
 
         ensureNotificationChannel()
         runCatching {
-            setForeground(createForegroundInfo(surah.name, 0))
+            setForeground(createForegroundInfo(reciter.name, surah.name, 0))
         }
 
-        registry.markDownloading(surahNumber, 0)
+        registry.markDownloading(reciter.id, surahNumber, 0)
         var lastNotificationPercent = -5
 
         val outcome = downloadHelper.downloadSurah(
+            reciter = reciter,
             surah = surah,
-            isCancelled = { isStopped || registry.isSurahCancelled(surahNumber) },
+            isCancelled = { isStopped || registry.isSurahCancelled(reciter.id, surahNumber) },
             onProgress = { percent ->
-                registry.markDownloading(surahNumber, percent)
+                registry.markDownloading(reciter.id, surahNumber, percent)
                 setProgress(workDataOf(KEY_PROGRESS to percent, KEY_SURAH_NUMBER to surahNumber))
                 if (percent - lastNotificationPercent >= 5 || percent == 100) {
                     lastNotificationPercent = percent
                     runCatching {
-                        setForeground(createForegroundInfo(surah.name, percent))
+                        setForeground(createForegroundInfo(reciter.name, surah.name, percent))
                     }
                 }
             }
@@ -69,24 +74,24 @@ class DownloadSurahWorker(
         return when (outcome) {
             is DownloadOutcome.Success,
             is DownloadOutcome.AlreadyLocal -> {
-                registry.clearCancellation(surahNumber)
-                registry.clearStatus(surahNumber)
+                registry.clearCancellation(reciter.id, surahNumber)
+                registry.clearStatus(reciter.id, surahNumber)
                 coordinator.notifyStorageChanged()
                 Result.success()
             }
             is DownloadOutcome.Cancelled -> {
-                registry.clearCancellation(surahNumber)
-                registry.clearStatus(surahNumber)
+                registry.clearCancellation(reciter.id, surahNumber)
+                registry.clearStatus(reciter.id, surahNumber)
                 Result.success()
             }
             is DownloadOutcome.Failure -> {
-                registry.markFailed(surahNumber, outcome.message)
+                registry.markFailed(reciter.id, surahNumber, outcome.message)
                 Result.failure(workDataOf(KEY_ERROR to outcome.message))
             }
         }
     }
 
-    private fun createForegroundInfo(surahName: String, progress: Int): ForegroundInfo {
+    private fun createForegroundInfo(reciterName: String, surahName: String, progress: Int): ForegroundInfo {
         val channelId = CHANNEL_ID
         val title = applicationContext.getString(R.string.download_notification_title)
         val text = applicationContext.getString(R.string.download_notification_single, surahName, progress)
@@ -95,7 +100,7 @@ class DownloadSurahWorker(
 
         val notification = NotificationCompat.Builder(applicationContext, channelId)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText("$reciterName · $text")
             .setSmallIcon(R.drawable.ic_notification_quran)
             .setProgress(100, progress, progress == 0)
             .setOngoing(true)
@@ -127,6 +132,7 @@ class DownloadSurahWorker(
 
     companion object {
         const val KEY_SURAH_NUMBER = "surah_number"
+        const val KEY_RECITER_ID = "reciter_id"
         const val KEY_PROGRESS = "progress"
         const val KEY_ERROR = "error"
         const val CHANNEL_ID = "quran_downloads"

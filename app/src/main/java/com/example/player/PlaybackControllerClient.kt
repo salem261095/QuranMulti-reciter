@@ -2,15 +2,19 @@ package com.example.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.R
 import com.example.data.AudioStorageManager
 import com.example.data.NetworkMonitor
 import com.example.data.PlaybackPreferencesRepository
+import com.example.data.Reciter
+import com.example.data.ReciterCatalog
 import com.example.data.SavedPlaybackState
 import com.example.data.SurahCatalog
 import com.google.common.util.concurrent.ListenableFuture
@@ -28,6 +32,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class PlayerUiState(
+    val currentReciter: Reciter = ReciterCatalog.DEFAULT,
     val currentSurahNumber: Int = 1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -49,21 +54,31 @@ class PlaybackControllerClient(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var progressPollingJob: Job? = null
+    private var activeReciter: Reciter = ReciterCatalog.DEFAULT
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     init {
         scope.launch {
-            val saved = runCatching { preferencesRepository.getSavedState() }
+            val reciterId = runCatching { preferencesRepository.getSelectedReciterId() }
+                .getOrDefault(ReciterCatalog.DEFAULT.id)
+            val reciter = ReciterCatalog.getReciter(reciterId)
+            activeReciter = reciter
+            val saved = runCatching { preferencesRepository.getSavedState(reciter.id) }
                 .getOrDefault(SavedPlaybackState())
             _uiState.update {
-                if (it.isConnected) it else it.copy(
-                    currentSurahNumber = saved.lastSurahNumber,
-                    positionMs = saved.lastPositionMs,
-                    playbackSpeed = saved.playbackSpeed,
-                    repeatMode = saved.repeatMode
-                )
+                if (it.isConnected) {
+                    it.copy(currentReciter = reciter)
+                } else {
+                    it.copy(
+                        currentReciter = reciter,
+                        currentSurahNumber = saved.lastSurahNumber,
+                        positionMs = saved.lastPositionMs,
+                        playbackSpeed = saved.playbackSpeed,
+                        repeatMode = saved.repeatMode
+                    )
+                }
             }
         }
     }
@@ -131,12 +146,44 @@ class PlaybackControllerClient(
         _uiState.update { it.copy(isConnected = false) }
     }
 
+    fun switchReciter(reciter: Reciter) {
+        if (reciter.id == activeReciter.id) return
+        activeReciter = reciter
+        stopProgressPolling()
+
+        scope.launch {
+            preferencesRepository.saveSelectedReciterId(reciter.id)
+            val saved = runCatching { preferencesRepository.getSavedState(reciter.id) }
+                .getOrDefault(SavedPlaybackState())
+            controller?.let { mc ->
+                val args = Bundle().apply {
+                    putString(QuranPlaybackService.KEY_RECITER_ID, reciter.id)
+                }
+                mc.sendCustomCommand(
+                    SessionCommand(QuranPlaybackService.COMMAND_SWITCH_RECITER, Bundle.EMPTY),
+                    args
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    currentReciter = reciter,
+                    currentSurahNumber = saved.lastSurahNumber,
+                    isPlaying = false,
+                    isBuffering = false,
+                    positionMs = saved.lastPositionMs,
+                    durationMs = 0L
+                )
+            }
+        }
+    }
+
     private fun syncFromPlayer() {
         val mc = controller ?: return
         val surahNum = (mc.currentMediaItemIndex + 1).coerceIn(1, 114)
         val duration = mc.duration.let { if (it > 0L) it else 0L }
         val position = mc.currentPosition.coerceAtLeast(0L)
         _uiState.value = PlayerUiState(
+            currentReciter = activeReciter,
             currentSurahNumber = surahNum,
             isPlaying = mc.isPlaying,
             isBuffering = mc.playbackState == Player.STATE_BUFFERING && mc.playWhenReady,
@@ -174,8 +221,12 @@ class PlaybackControllerClient(
     }
 
     fun playSurah(surahNumber: Int) {
+        if (activeReciter.isComingSoon) {
+            PlaybackMessageBus.emit(context.getString(R.string.reciter_coming_soon_message))
+            return
+        }
         val surah = SurahCatalog.getSurah(surahNumber)
-        if (!storageManager.isAvailableLocally(surah) && !networkMonitor.isOnlineNow()) {
+        if (!storageManager.isAvailableLocally(surah, activeReciter) && !networkMonitor.isOnlineNow()) {
             PlaybackMessageBus.emit(context.getString(R.string.error_no_internet_playback))
             return
         }
@@ -203,6 +254,10 @@ class PlaybackControllerClient(
     }
 
     fun togglePlayPause() {
+        if (activeReciter.isComingSoon) {
+            PlaybackMessageBus.emit(context.getString(R.string.reciter_coming_soon_message))
+            return
+        }
         val mc = controller ?: return
         if (mc.isPlaying) {
             mc.pause()
@@ -210,7 +265,7 @@ class PlaybackControllerClient(
         }
         val surahNum = (mc.currentMediaItemIndex + 1).coerceIn(1, 114)
         val surah = SurahCatalog.getSurah(surahNum)
-        if (!storageManager.isAvailableLocally(surah) && !networkMonitor.isOnlineNow()) {
+        if (!storageManager.isAvailableLocally(surah, activeReciter) && !networkMonitor.isOnlineNow()) {
             PlaybackMessageBus.emit(context.getString(R.string.error_no_internet_playback))
             return
         }
@@ -224,12 +279,13 @@ class PlaybackControllerClient(
     }
 
     fun seekToNext() {
+        if (activeReciter.isComingSoon) return
         val mc = controller ?: return
         if (!mc.hasNextMediaItem()) return
         val nextIndex = mc.nextMediaItemIndex
         if (nextIndex in 0..113) {
             val nextSurah = SurahCatalog.getSurah(nextIndex + 1)
-            if (!storageManager.isAvailableLocally(nextSurah) && !networkMonitor.isOnlineNow()) {
+            if (!storageManager.isAvailableLocally(nextSurah, activeReciter) && !networkMonitor.isOnlineNow()) {
                 PlaybackMessageBus.emit(context.getString(R.string.error_no_internet_playback))
                 return
             }
@@ -242,6 +298,7 @@ class PlaybackControllerClient(
     }
 
     fun seekToPrevious() {
+        if (activeReciter.isComingSoon) return
         val mc = controller ?: return
         if (mc.currentPosition > 5000L) {
             mc.seekTo(0L)
@@ -254,7 +311,7 @@ class PlaybackControllerClient(
         val prevIndex = mc.previousMediaItemIndex
         if (prevIndex in 0..113) {
             val prevSurah = SurahCatalog.getSurah(prevIndex + 1)
-            if (!storageManager.isAvailableLocally(prevSurah) && !networkMonitor.isOnlineNow()) {
+            if (!storageManager.isAvailableLocally(prevSurah, activeReciter) && !networkMonitor.isOnlineNow()) {
                 PlaybackMessageBus.emit(context.getString(R.string.error_no_internet_playback))
                 return
             }

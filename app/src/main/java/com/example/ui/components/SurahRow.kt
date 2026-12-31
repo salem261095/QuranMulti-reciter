@@ -53,13 +53,14 @@ import com.example.data.SurahCatalog
 import com.example.download.SurahDownloadState
 import com.example.ui.SurahListItemUi
 import com.example.ui.theme.AccentGold
-import com.example.ui.theme.PlayingRowGold
+import com.example.ui.theme.PlayingRowNavy
 
 @Composable
 fun SurahRow(
     item: SurahListItemUi,
     isCurrentSurah: Boolean,
     isPlaying: Boolean,
+    downloadsEnabled: Boolean = true,
     onPlayClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onCancelDownloadClick: () -> Unit,
@@ -69,7 +70,7 @@ fun SurahRow(
 ) {
     val surah = item.surah
     val rowBackground by animateColorAsState(
-        targetValue = if (isCurrentSurah) PlayingRowGold else MaterialTheme.colorScheme.surface,
+        targetValue = if (isCurrentSurah) PlayingRowNavy else MaterialTheme.colorScheme.surface,
         label = "surah_row_bg"
     )
     val borderColor by animateColorAsState(
@@ -131,6 +132,7 @@ fun SurahRow(
             SingleRowActionIcon(
                 surahNumber = surah.number,
                 state = item.downloadState,
+                downloadsEnabled = downloadsEnabled,
                 onDownloadClick = onDownloadClick,
                 onCancelClick = onCancelDownloadClick,
                 onRetryClick = onRetryDownloadClick,
@@ -284,6 +286,7 @@ private fun DownloadStateText(state: SurahDownloadState) {
 private fun SingleRowActionIcon(
     surahNumber: Int,
     state: SurahDownloadState,
+    downloadsEnabled: Boolean,
     onDownloadClick: () -> Unit,
     onCancelClick: () -> Unit,
     onRetryClick: () -> Unit,
@@ -319,12 +322,17 @@ private fun SingleRowActionIcon(
         is SurahDownloadState.NotDownloaded -> {
             IconButton(
                 onClick = onDownloadClick,
+                enabled = downloadsEnabled,
                 modifier = Modifier.testTag("download_surah_${surahNumber}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.CloudDownload,
                     contentDescription = stringResource(R.string.action_download),
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (downloadsEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    },
                     modifier = Modifier.size(19.dp)
                 )
             }

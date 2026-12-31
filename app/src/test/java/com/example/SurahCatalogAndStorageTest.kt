@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AudioStorageManager
 import com.example.data.LocalAudioSource
+import com.example.data.ReciterCatalog
 import com.example.data.SurahCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -69,5 +71,26 @@ class SurahCatalogAndStorageTest {
 
         assertTrue(storage.deleteDownloaded(surah2))
         assertFalse(storage.isAvailableLocally(surah2))
+    }
+
+    @Test
+    fun `reciters use separate folders and legacy downloads migrate to amer`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyDir = File(context.filesDir, "audio").apply { mkdirs() }
+        val legacyFile = File(legacyDir, "003.opus")
+        legacyFile.writeBytes(byteArrayOf(5, 6, 7, 8))
+
+        val storage = AudioStorageManager(context)
+        val surah3 = SurahCatalog.getSurah(3)
+
+        assertFalse(legacyFile.exists())
+        assertTrue(storage.isDownloaded(surah3, ReciterCatalog.AMER))
+        assertFalse(storage.isDownloaded(surah3, ReciterCatalog.NUFAIS))
+        assertTrue(ReciterCatalog.NUFAIS.isComingSoon)
+        assertFalse(ReciterCatalog.NUFAIS.hasBundledAudio)
+        assertFalse(ReciterCatalog.AMER.isComingSoon)
+        assertTrue(ReciterCatalog.AMER.hasBundledAudio)
+
+        storage.deleteDownloaded(surah3, ReciterCatalog.AMER)
     }
 }

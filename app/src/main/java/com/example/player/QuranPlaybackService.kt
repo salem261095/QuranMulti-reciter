@@ -1,0 +1,338 @@
+package com.example.player
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.example.MainActivity
+import com.example.QuranAudioApp
+import com.example.R
+import com.example.data.SavedPlaybackState
+import com.example.data.Surah
+import com.example.data.SurahCatalog
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.io.IOException
+
+class OfflineUnavailableException : IOException("Surah is not downloaded and device is offline")
+
+object PlaybackMessageBus {
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    fun emit(message: String) {
+        _messages.tryEmit(message)
+    }
+}
+
+@OptIn(UnstableApi::class)
+class QuranPlaybackService : MediaSessionService() {
+
+    private var mediaSession: MediaSession? = null
+    private lateinit var player: ExoPlayer
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var positionSaveJob: Job? = null
+
+    private val appContainer by lazy { (application as QuranAudioApp).container }
+
+    override fun onCreate() {
+        super.onCreate()
+
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .build()
+                .apply {
+                    setSmallIcon(R.drawable.ic_notification_quran)
+                }
+        )
+
+        val storageManager = appContainer.storageManager
+        val networkMonitor = appContainer.networkMonitor
+        val prefsRepo = appContainer.preferencesRepository
+
+        val upstreamFactory = DefaultDataSource.Factory(this)
+        val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
+            val surahNumber = dataSpec.uri.lastPathSegment
+                ?.substringBefore(".")
+                ?.toIntOrNull()
+            if (surahNumber != null && surahNumber in 1..114) {
+                val surah = SurahCatalog.getSurah(surahNumber)
+                if (!storageManager.isAvailableLocally(surah) && !networkMonitor.isOnlineNow()) {
+                    throw OfflineUnavailableException()
+                }
+                val resolvedUri = storageManager.getPlayableUri(surah)
+                dataSpec.withUri(resolvedUri)
+            } else {
+                dataSpec
+            }
+        }
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
+
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+
+        val savedState = runBlocking(Dispatchers.IO) {
+            runCatching { prefsRepo.getSavedState() }.getOrDefault(SavedPlaybackState())
+        }
+
+        val mediaItems = buildPlaylistItems()
+        val startIndex = (savedState.lastSurahNumber - 1).coerceIn(0, mediaItems.lastIndex)
+        player.setMediaItems(mediaItems, startIndex, savedState.lastPositionMs)
+        player.repeatMode = savedState.repeatMode
+        player.playbackParameters = PlaybackParameters(savedState.playbackSpeed)
+        player.prepare()
+
+        updatePauseAtEndPolicy()
+
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    startPositionSaver()
+                } else {
+                    stopPositionSaver()
+                    persistCurrentPosition()
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                updatePauseAtEndPolicy()
+                val surahNumber = mediaItem?.mediaId?.toIntOrNull() ?: return
+                val surah = SurahCatalog.getSurah(surahNumber)
+                if (!storageManager.isAvailableLocally(surah) && !networkMonitor.isOnlineNow()) {
+                    if (player.playWhenReady) {
+                        player.pause()
+                    }
+                    PlaybackMessageBus.emit(getString(R.string.error_no_internet_playback))
+                }
+                persistCurrentPosition()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    // Stopped cleanly at end of item because next surah is unavailable offline
+                    val nextIndex = findNextPlaylistIndex()
+                    if (nextIndex != C.INDEX_UNSET) {
+                        val nextSurah = SurahCatalog.getSurah(nextIndex + 1)
+                        if (!storageManager.isAvailableLocally(nextSurah) && !networkMonitor.isOnlineNow()) {
+                            PlaybackMessageBus.emit(getString(R.string.error_no_internet_playback))
+                        }
+                    }
+                }
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                updatePauseAtEndPolicy()
+                serviceScope.launch(Dispatchers.IO) {
+                    prefsRepo.saveRepeatMode(repeatMode)
+                }
+            }
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                serviceScope.launch(Dispatchers.IO) {
+                    prefsRepo.savePlaybackSpeed(playbackParameters.speed)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val surahNumber = (player.currentMediaItem?.mediaId?.toIntOrNull())
+                    ?: (player.currentMediaItemIndex + 1)
+                val surah = SurahCatalog.getSurah(surahNumber)
+                val isOffline = !storageManager.isAvailableLocally(surah) && !networkMonitor.isOnlineNow()
+                val message = if (isOffline || error.cause is OfflineUnavailableException) {
+                    getString(R.string.error_no_internet_playback)
+                } else {
+                    getString(R.string.error_playback_generic)
+                }
+                PlaybackMessageBus.emit(message)
+                player.playWhenReady = false
+                player.stop()
+                // Re-prepare at current item so user can retry or switch surah effortlessly
+                val idx = player.currentMediaItemIndex.coerceIn(0, 113)
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                player.seekTo(idx, pos)
+                player.prepare()
+            }
+        })
+
+        // Keep pauseAtEndOfMediaItems synced when network or downloads change
+        serviceScope.launch {
+            combine(
+                networkMonitor.isOnline,
+                appContainer.downloadCoordinator.storageVersion
+            ) { online, version -> online to version }
+                .collect {
+                    updatePauseAtEndPolicy()
+                }
+        }
+
+        val sessionIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        mediaSession = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionIntent)
+            .setCallback(SessionCallback())
+            .build()
+    }
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val saved = runBlocking(Dispatchers.IO) {
+                runCatching { appContainer.preferencesRepository.getSavedState() }
+                    .getOrDefault(SavedPlaybackState())
+            }
+            val items = buildPlaylistItems()
+            val startIndex = (saved.lastSurahNumber - 1).coerceIn(0, items.lastIndex)
+            return Futures.immediateFuture(
+                MediaSession.MediaItemsWithStartPosition(items, startIndex, saved.lastPositionMs)
+            )
+        }
+    }
+
+    private fun buildPlaylistItems(): List<MediaItem> {
+        val artworkUri = Uri.parse(
+            "android.resource://$packageName/${R.drawable.img_player_artwork_1798664000866}"
+        )
+        return SurahCatalog.surahs.map { surah ->
+            buildMediaItem(surah, artworkUri)
+        }
+    }
+
+    private fun buildMediaItem(surah: Surah, artworkUri: Uri): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setTitle("سورة ${surah.name}")
+            .setArtist("القرآن الكريم")
+            .setAlbumTitle(getString(R.string.app_name))
+            .setTrackNumber(surah.number)
+            .setTotalTrackCount(114)
+            .setArtworkUri(artworkUri)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(surah.number.toString())
+            .setUri(Uri.parse("quran://surah/${surah.fileName}"))
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    private fun findNextPlaylistIndex(): Int {
+        val current = player.currentMediaItemIndex
+        if (current == C.INDEX_UNSET) return C.INDEX_UNSET
+        return when (player.repeatMode) {
+            Player.REPEAT_MODE_ONE -> current
+            Player.REPEAT_MODE_ALL -> (current + 1) % 114
+            else -> if (current + 1 < 114) current + 1 else C.INDEX_UNSET
+        }
+    }
+
+    private fun updatePauseAtEndPolicy() {
+        val nextIndex = findNextPlaylistIndex()
+        if (nextIndex == C.INDEX_UNSET) {
+            player.pauseAtEndOfMediaItems = false
+            return
+        }
+        val nextSurah = SurahCatalog.getSurah(nextIndex + 1)
+        val canPlayNext = appContainer.storageManager.isAvailableLocally(nextSurah) ||
+            appContainer.networkMonitor.isOnlineNow()
+        player.pauseAtEndOfMediaItems = !canPlayNext
+    }
+
+    private fun startPositionSaver() {
+        if (positionSaveJob?.isActive == true) return
+        positionSaveJob = serviceScope.launch {
+            while (isActive) {
+                delay(3000L)
+                persistCurrentPosition()
+            }
+        }
+    }
+
+    private fun stopPositionSaver() {
+        positionSaveJob?.cancel()
+        positionSaveJob = null
+    }
+
+    private fun persistCurrentPosition() {
+        val surahNumber = (player.currentMediaItemIndex + 1).coerceIn(1, 114)
+        val posMs = player.currentPosition.coerceAtLeast(0L)
+        serviceScope.launch(Dispatchers.IO) {
+            appContainer.preferencesRepository.saveLastSurahAndPosition(surahNumber, posMs)
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        return mediaSession
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        persistCurrentPosition()
+        val p = mediaSession?.player
+        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        persistCurrentPosition()
+        stopPositionSaver()
+        serviceScope.cancel()
+        mediaSession?.run {
+            player.release()
+            release()
+            mediaSession = null
+        }
+        super.onDestroy()
+    }
+}

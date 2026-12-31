@@ -1,0 +1,6 @@
+{
+  "name": "تلاوات محمد عامر",
+  "description": "تطبيق صوتي لتلاوة سور القرآن الكريم مع التشغيل بالخلفية والتحميل المسبق.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

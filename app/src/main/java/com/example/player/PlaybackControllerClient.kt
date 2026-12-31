@@ -55,6 +55,9 @@ class PlaybackControllerClient(
     private var controller: MediaController? = null
     private var progressPollingJob: Job? = null
     private var activeReciter: Reciter = ReciterCatalog.DEFAULT
+    private var pendingSurahToPlay: Int? = null
+    private var pendingTogglePlay: Boolean = false
+    private var pendingReciterSwitch: Reciter? = null
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -115,7 +118,7 @@ class PlaybackControllerClient(
     }
 
     fun connect() {
-        if (controllerFuture != null) return
+        if (controller != null || controllerFuture != null) return
         val sessionToken = SessionToken(
             context,
             ComponentName(context, QuranPlaybackService::class.java)
@@ -124,13 +127,38 @@ class PlaybackControllerClient(
         controllerFuture = future
         future.addListener(
             {
-                runCatching { future.get() }.onSuccess { mc ->
+                val result = runCatching { future.get() }
+                result.onSuccess { mc ->
                     controller = mc
                     mc.addListener(playerListener)
+                    val reciterToSync = pendingReciterSwitch
+                    pendingReciterSwitch = null
+                    if (reciterToSync != null) {
+                        val args = Bundle().apply {
+                            putString(QuranPlaybackService.KEY_RECITER_ID, reciterToSync.id)
+                        }
+                        mc.sendCustomCommand(
+                            SessionCommand(QuranPlaybackService.COMMAND_SWITCH_RECITER, Bundle.EMPTY),
+                            args
+                        )
+                    }
                     syncFromPlayer()
                     if (mc.isPlaying) {
                         startProgressPolling()
                     }
+                    val surahToPlay = pendingSurahToPlay
+                    val togglePlay = pendingTogglePlay
+                    pendingSurahToPlay = null
+                    pendingTogglePlay = false
+                    if (surahToPlay != null) {
+                        playSurah(surahToPlay)
+                    } else if (togglePlay) {
+                        togglePlayPause()
+                    }
+                }.onFailure {
+                    controllerFuture = null
+                    pendingSurahToPlay = null
+                    pendingTogglePlay = false
                 }
             },
             MoreExecutors.directExecutor()
@@ -139,6 +167,8 @@ class PlaybackControllerClient(
 
     fun disconnect() {
         stopProgressPolling()
+        pendingSurahToPlay = null
+        pendingTogglePlay = false
         controller?.removeListener(playerListener)
         controller = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -149,13 +179,16 @@ class PlaybackControllerClient(
     fun switchReciter(reciter: Reciter) {
         if (reciter.id == activeReciter.id) return
         activeReciter = reciter
+        pendingSurahToPlay = null
+        pendingTogglePlay = false
         stopProgressPolling()
 
         scope.launch {
             preferencesRepository.saveSelectedReciterId(reciter.id)
             val saved = runCatching { preferencesRepository.getSavedState(reciter.id) }
                 .getOrDefault(SavedPlaybackState())
-            controller?.let { mc ->
+            val mc = controller
+            if (mc != null) {
                 val args = Bundle().apply {
                     putString(QuranPlaybackService.KEY_RECITER_ID, reciter.id)
                 }
@@ -163,6 +196,8 @@ class PlaybackControllerClient(
                     SessionCommand(QuranPlaybackService.COMMAND_SWITCH_RECITER, Bundle.EMPTY),
                     args
                 )
+            } else {
+                pendingReciterSwitch = reciter
             }
             _uiState.update {
                 it.copy(
@@ -231,14 +266,23 @@ class PlaybackControllerClient(
             return
         }
         val mc = controller ?: run {
+            pendingSurahToPlay = surahNumber
+            pendingTogglePlay = false
             connect()
             return
         }
-        val targetIndex = (surahNumber - 1).coerceIn(0, 113)
+        if (mc.mediaItemCount == 0) {
+            pendingSurahToPlay = surahNumber
+            return
+        }
+        val targetIndex = (surahNumber - 1).coerceIn(0, (mc.mediaItemCount - 1).coerceAtLeast(0))
         if (mc.currentMediaItemIndex == targetIndex) {
             if (mc.isPlaying) {
                 mc.pause()
             } else {
+                if (mc.playbackState == Player.STATE_ENDED) {
+                    mc.seekTo(targetIndex, 0L)
+                }
                 if (mc.playbackState == Player.STATE_IDLE) {
                     mc.prepare()
                 }
@@ -258,7 +302,11 @@ class PlaybackControllerClient(
             PlaybackMessageBus.emit(context.getString(R.string.reciter_coming_soon_message))
             return
         }
-        val mc = controller ?: return
+        val mc = controller ?: run {
+            pendingTogglePlay = true
+            connect()
+            return
+        }
         if (mc.isPlaying) {
             mc.pause()
             return

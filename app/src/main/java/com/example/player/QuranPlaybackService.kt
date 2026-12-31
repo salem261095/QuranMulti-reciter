@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 class OfflineUnavailableException : IOException("Surah is not downloaded and device is offline")
@@ -66,6 +67,7 @@ class QuranPlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var positionSaveJob: Job? = null
     private var activeReciter: Reciter = ReciterCatalog.DEFAULT
+    private var userInteracted: Boolean = false
 
     private val appContainer by lazy { (application as QuranAudioApp).container }
 
@@ -121,28 +123,32 @@ class QuranPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        val initialData = runBlocking(Dispatchers.IO) {
-            val reciterId = runCatching { prefsRepo.getSelectedReciterId() }
-                .getOrDefault(ReciterCatalog.DEFAULT.id)
-            val saved = runCatching { prefsRepo.getSavedState(reciterId) }
-                .getOrDefault(SavedPlaybackState())
-            ReciterCatalog.getReciter(reciterId) to saved
+        player.setMediaItems(buildPlaylistItems(activeReciter), 0, 0L)
+
+        serviceScope.launch {
+            val (loadedReciter, savedState) = withContext(Dispatchers.IO) {
+                storageManager.ensureMigrated()
+                val reciterId = runCatching { prefsRepo.getSelectedReciterId() }
+                    .getOrDefault(ReciterCatalog.DEFAULT.id)
+                val saved = runCatching { prefsRepo.getSavedState(reciterId) }
+                    .getOrDefault(SavedPlaybackState())
+                ReciterCatalog.getReciter(reciterId) to saved
+            }
+            if (!userInteracted && !player.playWhenReady) {
+                activeReciter = loadedReciter
+                val mediaItems = buildPlaylistItems(activeReciter)
+                val startIndex = (savedState.lastSurahNumber - 1).coerceIn(0, mediaItems.lastIndex)
+                player.setMediaItems(mediaItems, startIndex, savedState.lastPositionMs)
+                player.repeatMode = savedState.repeatMode
+                player.playbackParameters = PlaybackParameters(savedState.playbackSpeed)
+                updatePauseAtEndPolicy()
+            }
         }
-        activeReciter = initialData.first
-        val savedState = initialData.second
-
-        val mediaItems = buildPlaylistItems(activeReciter)
-        val startIndex = (savedState.lastSurahNumber - 1).coerceIn(0, mediaItems.lastIndex)
-        player.setMediaItems(mediaItems, startIndex, savedState.lastPositionMs)
-        player.repeatMode = savedState.repeatMode
-        player.playbackParameters = PlaybackParameters(savedState.playbackSpeed)
-        player.prepare()
-
-        updatePauseAtEndPolicy()
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    userInteracted = true
                     startPositionSaver()
                 } else {
                     stopPositionSaver()
@@ -167,6 +173,9 @@ class QuranPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    userInteracted = true
+                }
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     val nextIndex = findNextPlaylistIndex()
                     if (nextIndex != C.INDEX_UNSET) {
@@ -203,12 +212,11 @@ class QuranPlaybackService : MediaSessionService() {
                     else -> getString(R.string.error_playback_generic)
                 }
                 PlaybackMessageBus.emit(message)
-                player.playWhenReady = false
-                player.stop()
                 val idx = player.currentMediaItemIndex.coerceIn(0, 113)
                 val pos = player.currentPosition.coerceAtLeast(0L)
+                player.playWhenReady = false
+                player.stop()
                 player.seekTo(idx, pos)
-                player.prepare()
             }
         })
 
@@ -287,26 +295,37 @@ class QuranPlaybackService : MediaSessionService() {
     }
 
     private fun switchReciterInternal(newReciter: Reciter) {
+        userInteracted = true
         if (newReciter.id == activeReciter.id) {
             player.playWhenReady = false
             player.pause()
             return
         }
-        persistCurrentPositionSync()
+        val prevReciterId = activeReciter.id
+        val prevSurah = (player.currentMediaItemIndex + 1).coerceIn(1, 114)
+        val prevPos = player.currentPosition.coerceAtLeast(0L)
+
         stopPositionSaver()
         player.playWhenReady = false
         player.stop()
 
         activeReciter = newReciter
-        val saved = runBlocking(Dispatchers.IO) {
-            runCatching { appContainer.preferencesRepository.getSavedState(newReciter.id) }
-                .getOrDefault(SavedPlaybackState())
-        }
         val mediaItems = buildPlaylistItems(newReciter)
-        val startIndex = (saved.lastSurahNumber - 1).coerceIn(0, mediaItems.lastIndex)
-        player.setMediaItems(mediaItems, startIndex, saved.lastPositionMs)
-        player.prepare()
+        player.setMediaItems(mediaItems, 0, 0L)
         updatePauseAtEndPolicy()
+
+        serviceScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                appContainer.preferencesRepository.saveLastSurahAndPosition(prevSurah, prevPos, prevReciterId)
+                runCatching { appContainer.preferencesRepository.getSavedState(newReciter.id) }
+                    .getOrDefault(SavedPlaybackState())
+            }
+            if (activeReciter.id == newReciter.id && !player.playWhenReady) {
+                val startIndex = (saved.lastSurahNumber - 1).coerceIn(0, mediaItems.lastIndex)
+                player.seekTo(startIndex, saved.lastPositionMs)
+                updatePauseAtEndPolicy()
+            }
+        }
     }
 
     private fun buildPlaylistItems(reciter: Reciter): List<MediaItem> {
@@ -379,15 +398,6 @@ class QuranPlaybackService : MediaSessionService() {
         val posMs = player.currentPosition.coerceAtLeast(0L)
         val reciterId = activeReciter.id
         serviceScope.launch(Dispatchers.IO) {
-            appContainer.preferencesRepository.saveLastSurahAndPosition(surahNumber, posMs, reciterId)
-        }
-    }
-
-    private fun persistCurrentPositionSync() {
-        val surahNumber = (player.currentMediaItemIndex + 1).coerceIn(1, 114)
-        val posMs = player.currentPosition.coerceAtLeast(0L)
-        val reciterId = activeReciter.id
-        runBlocking(Dispatchers.IO) {
             appContainer.preferencesRepository.saveLastSurahAndPosition(surahNumber, posMs, reciterId)
         }
     }

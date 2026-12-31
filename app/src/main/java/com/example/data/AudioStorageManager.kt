@@ -19,13 +19,24 @@ class AudioStorageManager(private val context: Context) {
         }
     }
 
-    init {
-        migrateLegacyDownloadsToAmer()
+    @Volatile
+    private var migrated = false
+    private val migrationLock = Any()
+
+    fun ensureMigrated() {
+        if (migrated) return
+        synchronized(migrationLock) {
+            if (migrated) return
+            migrateLegacyDownloadsToAmer()
+            migrated = true
+        }
     }
 
     private fun migrateLegacyDownloadsToAmer() {
         val legacyFiles = rootAudioDir.listFiles() ?: return
-        val amerDir = getReciterAudioDir(ReciterCatalog.AMER)
+        val amerDir = File(rootAudioDir, ReciterCatalog.AMER.id).apply {
+            if (!exists()) mkdirs()
+        }
         for (file in legacyFiles) {
             if (file.isFile && (file.name.endsWith(".opus") || file.name.endsWith(".opus.tmp"))) {
                 val target = File(amerDir, file.name)
@@ -44,6 +55,7 @@ class AudioStorageManager(private val context: Context) {
     }
 
     private fun getReciterAudioDir(reciter: Reciter): File {
+        ensureMigrated()
         return File(rootAudioDir, reciter.id).apply {
             if (!exists()) mkdirs()
         }

@@ -86,8 +86,12 @@ class SurahCatalogAndStorageTest {
         assertFalse(legacyFile.exists())
         assertTrue(storage.isDownloaded(surah3, ReciterCatalog.AMER))
         assertFalse(storage.isDownloaded(surah3, ReciterCatalog.NUFAIS))
-        assertTrue(ReciterCatalog.NUFAIS.isComingSoon)
+        assertFalse(ReciterCatalog.NUFAIS.isComingSoon)
         assertFalse(ReciterCatalog.NUFAIS.hasBundledAudio)
+        assertEquals(
+            "https://pub-ad015657eefa4810bde5550bd226b7eb.r2.dev/003.opus",
+            surah3.remoteUrl(ReciterCatalog.NUFAIS)
+        )
         assertFalse(ReciterCatalog.AMER.isComingSoon)
         assertTrue(ReciterCatalog.AMER.hasBundledAudio)
 

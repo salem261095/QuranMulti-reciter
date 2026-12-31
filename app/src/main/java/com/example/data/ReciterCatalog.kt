@@ -12,6 +12,7 @@ data class Reciter(
 
 object ReciterCatalog {
     const val AMER_BASE_URL = SurahCatalog.BASE_URL
+    const val NUFAIS_BASE_URL = "https://pub-ad015657eefa4810bde5550bd226b7eb.r2.dev"
     const val NUFAIS_PLACEHOLDER_URL = "NUFAIS_URL"
 
     val AMER = Reciter(
@@ -24,7 +25,7 @@ object ReciterCatalog {
     val NUFAIS = Reciter(
         id = "nufais",
         name = "أحمد النفيس",
-        baseUrl = NUFAIS_PLACEHOLDER_URL,
+        baseUrl = NUFAIS_BASE_URL,
         hasBundledAudio = false
     )
 
